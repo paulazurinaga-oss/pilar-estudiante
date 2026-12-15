@@ -14,8 +14,7 @@ const envResult = envPath && fs.existsSync(envPath)
   ? dotenv.config({ path: envPath })
   : { parsed: {} };
 const envValues = envResult.parsed || {};
-const dataRoot = process.env.PILAR_DATA_PATH
-  || (process.env.PILAR_ENV_PATH ? path.join(executableDir, 'storage') : path.join(projectRoot, 'storage'));
+const dataRoot = path.resolve(process.env.STORAGE_DIR || '/data/storage');
 
 const apiConfig = {
   appName: 'PILAR del estudiante',
@@ -35,6 +34,7 @@ const apiConfig = {
     baseDir: dataRoot,
     uploadsDir: path.join(dataRoot, 'uploads'),
     pdfDir: path.join(dataRoot, 'pdfs'),
+    jobsDir: path.join(dataRoot, 'jobs'),
   },
 };
 

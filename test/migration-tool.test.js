@@ -49,7 +49,8 @@ test('validates an exported Render storage backup without requiring Firebase cre
 test('Firebase client rules deny direct access to both persistence databases', () => {
   const firestoreRules = fs.readFileSync(path.join(projectRoot, 'firestore.rules'), 'utf8');
   const databaseRules = JSON.parse(fs.readFileSync(path.join(projectRoot, 'database.rules.json'), 'utf8'));
-  assert.match(firestoreRules, /allow read, write: if false/);
-  assert.equal(databaseRules.rules['.read'], false);
-  assert.equal(databaseRules.rules['.write'], false);
+  assert.match(firestoreRules, /request\.auth\.uid == userId/);
+  assert.match(firestoreRules, /allow write: if false/);
+  assert.equal(databaseRules.rules.users.$uid['.read'], 'auth != null && auth.uid === $uid');
+  assert.equal(databaseRules.rules.users.$uid['.write'], false);
 });

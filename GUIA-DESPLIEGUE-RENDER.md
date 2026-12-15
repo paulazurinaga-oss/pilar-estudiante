@@ -1,11 +1,11 @@
-# Despliegue de PILAR en Render Free con Firebase
+# Despliegue de PILAR en Render con almacenamiento persistente
 
-Render ejecuta el servidor web; Firebase Authentication, Firestore y Realtime Database proporcionan cuentas y almacenamiento persistente. El servicio web no usa el disco efímero de Render para datos de usuario.
+Render ejecuta el servidor web y un disco persistente en `/data/storage` conserva cuentas, archivos, mapas y colas JSON. Firebase Authentication, Firestore y Realtime Database son opcionales; si se configuran sus credenciales, la aplicación puede usar Firebase.
 
 ## Límites gratuitos
 
-- Render Free puede suspender el servicio tras 15 minutos sin solicitudes entrantes; la primera visita posterior puede esperar el arranque en frío. Su cuota mensual de horas gratuitas y límites pueden cambiar. No es un SLA ni disponibilidad continua.
-- Una tarea en segundo plano no puede mantener despierto un servicio suspendido. La app guarda el trabajo en Firestore y lo reanuda al reiniciar Render; mientras la pestaña está abierta, el navegador consulta el estado periódicamente.
+- El plan Starter y el disco persistente tienen costo, límites y disponibilidad según Render; confirma las condiciones actuales antes de vender.
+- Una tarea en segundo plano no mantiene el servicio activo. Los trabajos se guardan en disco y se reanudan al reiniciar Render; mientras la pestaña está abierta, el navegador consulta el estado periódicamente.
 - Las cargas web en Render están limitadas a 50 MB para mantener acotado el uso de memoria del servicio gratuito; la migración de archivos admite hasta 100 MB por archivo.
 - Firebase Spark tiene cuotas acotadas que pueden cambiar. Comprueba los precios actuales antes de publicar: Firestore ofrece cuotas gratuitas diarias y almacenamiento limitado; Realtime Database tiene límites de almacenamiento y transferencia. PILAR no usa Firebase Cloud Storage.
 - El procesamiento asíncrono evita esperar a Gemini en la solicitud inicial, pero no elimina los límites de carga, ancho de banda, cuotas de Gemini/Firebase ni el tiempo de arranque en frío.
@@ -15,7 +15,7 @@ Render ejecuta el servidor web; Firebase Authentication, Firestore y Realtime Da
 1. Crea un proyecto Firebase y habilita **Authentication > Email/Password**, Cloud Firestore y Realtime Database.
 2. Crea una cuenta de servicio del servidor con los permisos mínimos necesarios para Authentication, Firestore y Realtime Database. Guarda su archivo JSON fuera del repositorio.
 3. Obtén la Web API Key del proyecto desde la configuración de Firebase. El servidor la usa para intercambiar credenciales de Email/Password; no se envía al navegador.
-4. Aplica las reglas configuradas en [firebase.json](./firebase.json), [firestore.rules](./firestore.rules) y [database.rules.json](./database.rules.json). El acceso cliente queda denegado: la app opera mediante el servidor autenticado con Firebase Admin.
+4. Aplica las reglas configuradas en [firebase.json](./firebase.json), [firestore.rules](./firestore.rules) y [database.rules.json](./database.rules.json). Las lecturas quedan limitadas al UID autenticado y las escrituras directas desde el cliente se bloquean; la app usa el servidor autenticado con Firebase Admin.
 
 ## 2. Migrar un respaldo de Render
 
@@ -37,17 +37,17 @@ Si una cuenta se autentica en Firebase con un ID distinto al ID legado, la migra
 
 1. Conecta el repositorio a Render y crea un **Web Service** con `render.yaml` o usa **New > Blueprint**.
 2. Mantén el plan `Free`; no configures disco persistente ni habilites servicios de pago.
-3. En **Environment**, completa los valores marcados `sync: false`: credenciales Firebase, `GEMINI_API_KEY`, URL pública y códigos de invitación/licencia. Para la cuenta de servicio puedes configurar `FIREBASE_SERVICE_ACCOUNT_JSON` con el contenido JSON completo; alternativamente, configura `FIREBASE_PROJECT_ID`, `FIREBASE_CLIENT_EMAIL` y `FIREBASE_PRIVATE_KEY`. También son obligatorias `FIREBASE_DATABASE_URL` y `FIREBASE_WEB_API_KEY`. Nunca pegues la credencial en el código, en un commit ni en un mensaje.
-4. Deja `PILAR_OPEN_REGISTRATION=false` y configura códigos de invitación individuales antes de habilitar registros. No compartas los secretos en logs o commits.
+3. En **Environment**, configura `STORAGE_DIR=/data/storage`, `GEMINI_API_KEY` y `PILAR_PUBLIC_URL`. Para habilitar cobros, completa también `MERCADOPAGO_ACCESS_TOKEN` y `MERCADOPAGO_WEBHOOK_SECRET`. El precio queda fijado en 20.000 ARS. Nunca pegues credenciales en el código, en un commit ni en un mensaje.
+4. `PILAR_OPEN_REGISTRATION=true` habilita el alta de usuarios en la plantilla Render; puedes cambiarlo a `false` para pausar nuevos registros. Si usas Firebase, aplica `firestore.rules` y `database.rules.json` y configura las variables del `.env.example`.
 5. Despliega y comprueba `https://<tu-servicio>.onrender.com/api/health`. Después prueba registro, inicio/cierre de sesión, almacenamiento, eliminación de cuenta, compra (si está configurada), mapa visual y transcripción.
 
-Render proporciona HTTPS para el dominio `onrender.com`; no hace falta Caddy ni un proxy adicional. El servidor obliga a usar Firebase cuando detecta `RENDER_SERVICE_ID`, y falla al iniciar si faltan variables Firebase, en lugar de guardar silenciosamente en el disco efímero.
+Render proporciona HTTPS para el dominio `onrender.com`; no hace falta Caddy ni un proxy adicional. El servidor usa el disco persistente configurado en `STORAGE_DIR`; revisa `/api/health` y comprueba la escritura y lectura de datos después del primer despliegue.
 
 ## 4. Operación y restauración
 
 - Revisa los límites de Firestore, Realtime Database, Render y Gemini con regularidad; las cuotas gratuitas no son ilimitadas.
-- En la pestaña abierta, mapas e infografías consultan su trabajo hasta finalizar. Las transcripciones también exponen progreso y cancelación. Los trabajos se guardan en Firestore y se reanudan cuando Render vuelve a iniciar.
+- En la pestaña abierta, mapas e infografías consultan su trabajo hasta finalizar. Las transcripciones también exponen progreso y cancelación. Los trabajos se guardan en `/data/storage` y se reanudan cuando Render vuelve a iniciar.
 - Exporta periódicamente Firestore y Realtime Database a un lugar cifrado separado. Prueba la restauración y no almacenes respaldos en el repositorio.
-- Si Firebase alcanza cuota o está indisponible, la aplicación comunica el error; no cambia a almacenamiento local.
+- Protege el disco y configura copias de seguridad: los archivos ahí almacenados son la fuente persistente cuando Firebase no está configurado.
 
 El despliegue no puede verificarse contra un proyecto Firebase real sin las credenciales del operador. Ejecuta las pruebas locales antes de configurar el Blueprint y completa la prueba de aceptación con un proyecto de prueba y cuotas disponibles.

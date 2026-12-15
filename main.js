@@ -109,7 +109,7 @@ function startServer() {
               PILAR_DEBUG: debugMode ? '1' : '0',
           PILAR_ALLOW_USER_API_KEY: '1',
               PILAR_ENV_PATH: getExternalEnvPath(),
-              PILAR_DATA_PATH: getPersistentStoragePath()
+              STORAGE_DIR: getPersistentStoragePath()
         }
       });
 

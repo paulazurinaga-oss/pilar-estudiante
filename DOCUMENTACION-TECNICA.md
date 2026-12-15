@@ -156,7 +156,7 @@ pilar-estudiante/
 ├── package.json
 ├── Dockerfile              ← Para Docker
 ├── docker-compose.yml      ← Orquestación Docker
-├── render.yaml             ← Web Service Render Free
+├── render.yaml             ← Web Service Render Starter y disco persistente
 ├── firestore.rules         ← Bloquea acceso cliente directo
 ├── database.rules.json     ← Bloquea acceso cliente directo
 ├── manifest.json           ← PWA manifest
@@ -182,7 +182,8 @@ pilar-estudiante/
 | `PORT` | `3000` | ❌ No | Por defecto: `3000` |
 | `HOST` | `127.0.0.1` | ❌ No | Render: `0.0.0.0` |
 | `PILAR_GEMINI_TIMEOUT_MS` | `600000` | ❌ No | De 1000 a 900000 ms; por defecto 10 minutos |
-| `PILAR_PERSISTENCE` | `firebase` | Render | Firebase requerido en Render; local por defecto |
+| `STORAGE_DIR` | `/data/storage` | Render | Raíz persistente para datos, archivos y colas JSON |
+| `PILAR_PERSISTENCE` | `auto` | Opcional | Firebase si hay credenciales; en caso contrario, almacenamiento local |
 | `FIREBASE_PROJECT_ID` | — | Render | ID del proyecto Firebase |
 | `FIREBASE_CLIENT_EMAIL` | — | Render | Cuenta de servicio del backend |
 | `FIREBASE_PRIVATE_KEY` | — | Render | Clave privada de servicio, solo servidor |
@@ -277,7 +278,7 @@ X-Content-Type-Options: nosniff
 
 ### Verificado
 - ✅ API /api/health
-- ✅ Chat con Gemini fallback
+- ✅ Chat con Gemini y errores explícitos cuando el servicio falla
 - ✅ Transcripción con queue
 - ✅ Almacenamiento de archivos
 - ✅ Interfaz web responsive
@@ -330,7 +331,7 @@ PORT=3010 npm start
 
 - **Documentación:** GUIA-EMPAQUETADO.md, INFORME-TESTING-PILAR.md
 - **Deployment:** GUIA-DESPLIEGUE-RENDER.md
-- **GitHub:** https://github.com/paula27081974/pilar-estudiante
+- **GitHub:** https://github.com/paulazurinaga-oss/pilar-estudiante
 
 ---
 

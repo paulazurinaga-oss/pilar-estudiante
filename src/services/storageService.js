@@ -45,12 +45,13 @@ function saveBinaryFile({ userId, fileName, buffer, mimeType = 'application/octe
   metadata[safeName] = { mimeType, originalName: fileName };
   writeMetadata(userId, folder, metadata);
 
-  return {
+  const savedFile = {
     fileName: safeName,
-    fullPath,
     relativePath: `/storage/${userId}/${folder}/${encodeURIComponent(safeName)}`,
     folder,
   };
+  Object.defineProperty(savedFile, 'fullPath', { value: fullPath, enumerable: false });
+  return savedFile;
 }
 
 function listFiles({ userId, folder = 'uploads' }) {

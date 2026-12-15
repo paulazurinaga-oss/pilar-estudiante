@@ -8,7 +8,7 @@ const ORDERS_FILE = path.join(apiConfig.storage.baseDir, 'payments', 'orders.jso
 const MERCADO_PAGO_API = 'https://api.mercadopago.com';
 
 function getPaymentConfig() {
-  const price = Number(process.env.PILAR_WEB_PRICE_ARS);
+  const price = Number(process.env.PILAR_WEB_PRICE_ARS || 20000);
   const accessToken = process.env.MERCADOPAGO_ACCESS_TOKEN || '';
   const webhookSecret = process.env.MERCADOPAGO_WEBHOOK_SECRET || '';
   let publicUrlValid = process.env.NODE_ENV !== 'production';
@@ -19,7 +19,7 @@ function getPaymentConfig() {
     publicUrlValid = false;
   }
   return {
-    enabled: Boolean(accessToken && webhookSecret && Number.isSafeInteger(price) && price > 0 && publicUrlValid),
+    enabled: Boolean(accessToken && webhookSecret && Number.isSafeInteger(price) && price === 20000 && publicUrlValid),
     price,
     accessToken,
     webhookSecret,

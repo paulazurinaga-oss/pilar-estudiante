@@ -1,8 +1,10 @@
 const assert = require('node:assert/strict');
 const { afterEach, test } = require('node:test');
+process.env.GEMINI_API_KEY = 'test-gemini-key-not-real';
 const {
   generateAssistantReply,
   generateAssistantReplyStream,
+  buildAssistantParts,
   generateImage,
   generateInfographic,
   transcribeAudio,
@@ -36,16 +38,14 @@ test('retries a temporary transcription outage and recovers', async () => {
   assert.equal(result.text, 'Transcripción válida');
 });
 
-test('reports persistent 503 without fabricating an assistant answer', async () => {
+test('rejects a persistent Gemini outage instead of returning a simulated answer', async () => {
   let attempts = 0;
   global.fetch = async () => { attempts += 1; return overloaded(); };
-  const result = await generateAssistantReply('Explícame el material');
+  await assert.rejects(
+    () => generateAssistantReply('Explícame el material'),
+    (error) => error.status === 503 && /503/.test(error.message),
+  );
   assert.equal(attempts, 4);
-  assert.equal(result.fallback, true);
-  assert.equal(result.content, 'El asistente está procesando los datos. Por favor, aguarda unos instantes y reintenta.');
-  assert.equal(result.error, undefined);
-  assert.doesNotMatch(result.content, /503|UNAVAILABLE|Error|Gemini request failed/i);
-  assert.doesNotMatch(result.content, /Respuesta específica para/i);
 });
 
 test('uses exponential backoff for three retries after a 503', async () => {
@@ -82,7 +82,30 @@ test('retries temporary network errors instead of failing on the first disconnec
   const result = await generateAssistantReply('Explícame el tema');
   assert.equal(attempts, 2);
   assert.equal(result.content, 'Respuesta tras reconectar');
-  assert.equal(result.fallback, false);
+});
+
+test('passes PDF, image, and audio bytes to Gemini as inline data', () => {
+  const parts = buildAssistantParts('Analiza estos archivos', '', [
+    { mimeType: 'application/pdf', data: 'YWJj' },
+    { mimeType: 'image/png', data: 'ZGVm' },
+    { mimeType: 'audio/wav', data: 'Z2hp' },
+  ]);
+  assert.deepEqual(parts.slice(1), [
+    { inline_data: { mime_type: 'application/pdf', data: 'YWJj' } },
+    { inline_data: { mime_type: 'image/png', data: 'ZGVm' } },
+    { inline_data: { mime_type: 'audio/wav', data: 'Z2hp' } },
+  ]);
+});
+
+test('rejects malformed or unsupported assistant attachments as client errors', () => {
+  assert.throws(
+    () => buildAssistantParts('Analiza', '', [{ mimeType: 'application/pdf', data: 'not-base64!' }]),
+    (error) => error.status === 400,
+  );
+  assert.throws(
+    () => buildAssistantParts('Analiza', '', [{ mimeType: 'application/octet-stream', data: 'YWJj' }]),
+    (error) => error.status === 400,
+  );
 });
 
 test('allows up to ten minutes for a Gemini request by default', async () => {
@@ -96,7 +119,7 @@ test('allows up to ten minutes for a Gemini request by default', async () => {
 
   try {
     const result = await generateAssistantReply('Explica el tema');
-    assert.equal(result.fallback, false);
+    assert.equal(result.content, 'Respuesta dentro del límite');
     assert.deepEqual(timeoutValues, [10 * 60_000]);
   } finally {
     AbortSignal.timeout = originalTimeout;
@@ -119,7 +142,6 @@ test('streams Gemini text chunks without trimming their whitespace', async () =>
   assert.match(endpoint, /:streamGenerateContent\?alt=sse&key=/);
   assert.deepEqual(received, ['Hola', ' mundo.']);
   assert.equal(result.content, 'Hola mundo.');
-  assert.equal(result.fallback, false);
 });
 
 test('retries a transient Gemini error before opening the text stream', async () => {
@@ -135,7 +157,6 @@ test('retries a transient Gemini error before opening the text stream', async ()
   const result = await generateAssistantReplyStream('Reintenta', '', [], async () => {});
   assert.equal(attempts, 2);
   assert.equal(result.content, 'Recuperado.');
-  assert.equal(result.fallback, false);
 });
 
 test('retries an UNAVAILABLE error in a stream event before sending text', async () => {
@@ -157,7 +178,6 @@ test('retries an UNAVAILABLE error in a stream event before sending text', async
   assert.equal(attempts, 2);
   assert.deepEqual(received, ['Recuperado.']);
   assert.equal(result.content, 'Recuperado.');
-  assert.equal(result.fallback, false);
 });
 
 test('returns generated image bytes from Gemini', async () => {

@@ -63,6 +63,7 @@ function ensureRootStorage() {
   fs.mkdirSync(apiConfig.storage.baseDir, { recursive: true });
   fs.mkdirSync(apiConfig.storage.uploadsDir, { recursive: true });
   fs.mkdirSync(apiConfig.storage.pdfDir, { recursive: true });
+  fs.mkdirSync(apiConfig.storage.jobsDir, { recursive: true });
 }
 
 function sendJson(res, statusCode, payload) {
@@ -489,14 +490,11 @@ async function handleRoutes(req, res) {
       return;
     }
 
-    try {
-      const body = await readRequestBody(req, 16 * 1024 * 1024);
-      const payload = JSON.parse(body.toString() || '{}');
-      const abortController = new AbortController();
-      const abortOnDisconnect = () => {
-        if (!res.writableEnded) abortController.abort(new Error('El cliente cerró la conexión.'));
-      };
-      res.once('close', abortOnDisconnect);
+    let streamingStarted = false;
+    let heartbeat;
+    const beginStream = () => {
+      if (streamingStarted) return;
+      streamingStarted = true;
       res.writeHead(200, {
         'Content-Type': 'text/event-stream; charset=utf-8',
         'Cache-Control': 'no-cache, no-transform',
@@ -505,31 +503,69 @@ async function handleRoutes(req, res) {
         'X-Content-Type-Options': 'nosniff',
       });
       res.write(': connected\n\n');
-      const heartbeat = setInterval(() => {
+      heartbeat = setInterval(() => {
         if (!res.destroyed && !res.writableEnded) res.write(': keep-alive\n\n');
       }, 15_000);
       heartbeat.unref();
+    };
+
+    try {
+      const body = await readRequestBody(req, 16 * 1024 * 1024);
+      const payload = JSON.parse(body.toString() || '{}');
+      if (!payload || typeof payload !== 'object' || Array.isArray(payload)) {
+        sendJson(res, 400, { error: 'La solicitud del asistente no tiene un formato válido.' });
+        return;
+      }
+      const abortController = new AbortController();
+      const abortOnDisconnect = () => {
+        if (!res.writableEnded) abortController.abort(new Error('El cliente cerró la conexión.'));
+      };
+      res.once('close', abortOnDisconnect);
 
       try {
-        const result = await generateAssistantReplyStream(
+        await generateAssistantReplyStream(
           payload.prompt || '',
           payload.context || '',
           payload.attachments || [],
-          (text) => writeSse(res, 'delta', { text }),
+          async (text) => {
+            beginStream();
+            await writeSse(res, 'delta', { text });
+          },
           abortController.signal,
         );
-        await writeSse(res, 'done', { fallback: result.fallback, quotaExceeded: result.quotaExceeded });
+        beginStream();
+        await writeSse(res, 'done', {});
       } catch (error) {
+        const status = error.code === 'PILAR_INPUT' ? 400
+          : error.name === 'TimeoutError' ? 504
+            : error.code === 'PILAR_CONFIGURATION' ? 503 : 502;
+        const message = error.code === 'PILAR_INPUT' || error.code === 'PILAR_CONFIGURATION'
+          ? error.message
+          : error.status === 429
+            ? 'La cuota de IA está temporalmente limitada. Inténtalo más tarde.'
+            : error.name === 'TimeoutError'
+              ? 'La solicitud tardó demasiado. Inténtalo de nuevo.'
+              : 'No se pudo obtener una respuesta de Gemini. Inténtalo de nuevo más tarde.';
+        console.error(`[PILAR][ai-chat] ${error.message || 'Error desconocido'}`);
         if (!abortController.signal.aborted && !res.destroyed) {
-          await writeSse(res, 'error', { error: error.message || 'No se pudo completar la respuesta de IA.' });
+          if (!streamingStarted) {
+            sendJson(res, status, { error: message });
+          } else {
+            await writeSse(res, 'error', { error: message });
+          }
         }
       } finally {
-        clearInterval(heartbeat);
+        if (heartbeat) clearInterval(heartbeat);
         res.removeListener('close', abortOnDisconnect);
         if (!res.writableEnded && !res.destroyed) res.end();
       }
     } catch (error) {
-      if (!res.headersSent) sendJson(res, 500, { error: error.message || 'No se pudo procesar la solicitud de IA.' });
+      if (!res.headersSent) {
+        const tooLarge = /supera el tamaño permitido/i.test(error.message || '');
+        sendJson(res, tooLarge ? 413 : 400, {
+          error: tooLarge ? 'Los adjuntos superan el límite de tamaño permitido.' : 'La solicitud del asistente no tiene un formato válido.',
+        });
+      }
       else if (!res.destroyed && !res.writableEnded) res.end();
     }
     return;
@@ -998,7 +1034,12 @@ const server = http.createServer((req, res) => {
 });
 
 async function startServer() {
-  if (useFirebasePersistence) await firebaseService.resumeOutstandingJobs();
+  if (useFirebasePersistence) {
+    await firebaseService.resumeOutstandingJobs();
+  } else {
+    localAiJobs.resumeOutstandingJobs();
+    localTranscription.resumeOutstandingJobs();
+  }
   server.listen(port, hostname, () => {
     console.log(`PILAR del estudiante está corriendo en http://${hostname}:${port}`);
     console.log(`API health: http://${hostname}:${port}/api/health`);

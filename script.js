@@ -500,7 +500,6 @@ let authMode = 'register';
 let currentUser = null;
 
 const initialTab = new URLSearchParams(window.location.search).get('tab');
-const AI_RETRY_MESSAGE = 'El asistente está procesando los datos. Por favor, aguarda unos instantes y reintenta.';
 
 function setStatus(message) {
   statusText.textContent = message;
@@ -510,44 +509,6 @@ function escapeHtml(value) {
   return String(value ?? '').replace(/[&<>"']/g, (character) => ({
     '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;'
   })[character]);
-}
-
-function buildAiResponse(prompt, context = '') {
-  const text = `${prompt} ${context}`.toLowerCase();
-
-  if (text.includes('resum') || text.includes('summary')) {
-    return `Resumen solicitado:\n- Idea principal: el contenido gira en torno a ${prompt || 'el tema principal'} y sus objetivos de aprendizaje.\n- Detalles clave: define conceptos, procedimientos y ejemplos prácticos.\n- Resultado: se recomienda convertirlo en fichas de estudio con 3 ideas centrales, 2 ejemplos y 5 preguntas de repaso.`;
-  }
-
-  if (text.includes('explica') || text.includes('explic')) {
-    return `Explicación clara:\n1. Primero, identifica el objetivo del tema: ${prompt || 'el contenido entregado'}.\n2. Luego, explica la base conceptual con un lenguaje sencillo.\n3. Finalmente, conecta la teoría con un ejemplo aplicado y una conclusión breve.`;
-  }
-
-  if (text.includes('mapa') || text.includes('conceptual')) {
-    return `Mapa conceptual sugerido:\nTema central → ${prompt || 'Concepto principal'}\n├─ Conceptos clave\n├─ Causas o causas y consecuencias\n├─ Ejemplos\n├─ Diferencias / comparaciones\n└─ Preguntas para repasar`;
-  }
-
-  if (text.includes('ficha') || text.includes('fichas')) {
-    return `Ficha de estudio:\nTitulo: ${prompt || 'Tema principal'}\nDefinición: concepto esencial del contenido.\nEjemplo: aplicación práctica relevante.\nPregunta clave: ¿qué relación tiene con el objetivo del estudio?\nResumen final: 3 frases cortas con la idea principal.`;
-  }
-
-  if (text.includes('pregunta') || text.includes('quiz') || text.includes('evalu')) {
-    return `Preguntas de repaso:\n1. ¿Cuál es la idea principal de ${prompt || 'este tema'}?\n2. ¿Qué elementos son indispensables para entenderlo?\n3. ¿Cómo se aplica en un ejemplo real?\n4. ¿Qué concepto se relaciona con este tema?\n5. ¿Qué dudas quedaron pendientes?`;
-  }
-
-  if (text.includes('audio') || text.includes('transcri')) {
-    return `Revisión de audio:\n- Se recomienda transcribir con pausas y marcas temporales.\n- Extraer ideas principales, ejemplos y vocabulario técnico.\n- Generar un resumen breve y un esquema para estudio.`;
-  }
-
-  if (text.includes('pdf') || text.includes('documento')) {
-    return `Trabajo con documento:\n- El archivo se guardará en la carpeta X y quedará listo para revisar.\n- Se puede resumir, destacar ideas clave, convertir en ficha o checklist.\n- También se puede enviar al asistente IA o a la pestaña de documentos.`;
-  }
-
-  if (text.includes('imagen') || text.includes('visual')) {
-    return `Propuesta visual:\n- Genera una imagen representativa del tema: ${prompt || 'tema solicitado'}.\n- Usa estilo claro, legible y académico.\n- Incluye 1 elemento principal, 2 detalles de apoyo y un fondo minimalista.`;
-  }
-
-  return `Respuesta específica para: "${prompt || 'tu solicitud'}"\n\nSe puede trabajar así:\n- definir objetivos\n- resumir lo esencial\n- crear fichas o esquema\n- preparar preguntas de repaso\n- convertir el resultado en material listo para estudiar.`;
 }
 
 async function requestAiResponse(prompt, context = '', attachments = [], onText) {
@@ -609,11 +570,10 @@ async function requestAiResponse(prompt, context = '', attachments = [], onText)
     if (!completed) throw new Error('La conexión de streaming terminó antes de completar la respuesta.');
     if (!content) throw new Error('El servicio no devolvió contenido.');
     return content;
-  } catch {
-    setStatus(AI_RETRY_MESSAGE);
-    const message = content
-      ? `\n\n${AI_RETRY_MESSAGE}`
-      : AI_RETRY_MESSAGE;
+  } catch (error) {
+    const errorMessage = error.message || 'El asistente no pudo responder. Inténtalo más tarde.';
+    setStatus(errorMessage);
+    const message = `\n\nError: ${errorMessage}`;
     appendText(message);
     return `${content}${message}`;
   } finally {
@@ -758,11 +718,12 @@ async function transcribeAudioFile(file) {
       updateStats();
     }
     return text;
-  } catch {
-    setStatus(AI_RETRY_MESSAGE);
+  } catch (error) {
+    const message = error.message || 'No se pudo completar la transcripción. Inténtalo más tarde.';
+    setStatus(message);
     transcriptionProgressLabel.textContent = 'Error de transcripción';
     transcriptionProgressBar.style.width = '0%';
-    transcriptOutput.value = AI_RETRY_MESSAGE;
+    transcriptOutput.value = message;
     return '';
   } finally {
     transcriptionInProgress = false;
@@ -1555,19 +1516,27 @@ async function generateInfographicFromPrompt(prompt) {
     });
     const result = await waitForAiJob(queued.jobId);
     if (!result?.mermaid) throw new Error('Gemini no devolvió una estructura visual válida.');
-    latestInfographic = { prompt: prompt.trim(), mermaid: result.mermaid, title: result.title || 'Infografía PILAR' };
+    latestInfographic = {
+      prompt: prompt.trim(),
+      mermaid: result.mermaid,
+      title: result.title || 'Infografía PILAR',
+      savedFile: result.savedFile,
+    };
     infographicCode.textContent = result.mermaid;
+    if (result.savedFile) addSavedText(result.savedFile, latestInfographic.title, result.mermaid);
     try {
       await renderInfographic(result.mermaid);
       setStatus('Mapa visual generado.');
-    } catch {
-      generatedImage.textContent = AI_RETRY_MESSAGE;
-      setStatus(AI_RETRY_MESSAGE);
+    } catch (error) {
+      const message = error.message || 'No se pudo mostrar el mapa visual.';
+      generatedImage.textContent = message;
+      setStatus(message);
     }
-  } catch {
-    generatedImage.textContent = AI_RETRY_MESSAGE;
+  } catch (error) {
+    const message = error.message || 'No se pudo generar el mapa visual.';
+    generatedImage.textContent = message;
     infographicCode.textContent = 'No se generó ninguna estructura.';
-    setStatus(AI_RETRY_MESSAGE);
+    setStatus(message);
   } finally {
     setInfographicLoading(false);
   }
@@ -1617,6 +1586,11 @@ infographicSendStudyBtn.addEventListener('click', async () => {
     setStatus('Genera un mapa visual antes de guardarlo.');
     return;
   }
+  if (latestInfographic.savedFile) {
+    activateTab('centro');
+    setStatus('El mapa visual ya está guardado en tu biblioteca.');
+    return;
+  }
   try {
     const result = await saveTextToBackend(`Mapa-${Date.now()}.mmd`, latestInfographic.mermaid);
     addSavedText(result.savedFile, latestInfographic.title, latestInfographic.mermaid);
@@ -1631,6 +1605,34 @@ const aiPrompt = document.getElementById('aiPrompt');
 const aiFileInput = document.getElementById('aiFileInput');
 const aiFileName = document.getElementById('aiFileName');
 let aiAttachment = null;
+const AI_SUPPORTED_ATTACHMENT_TYPES = new Set([
+  'application/pdf', 'image/png', 'image/jpeg', 'image/webp',
+  'audio/aac', 'audio/flac', 'audio/mp3', 'audio/mp4', 'audio/mpeg',
+  'audio/mpga', 'audio/ogg', 'audio/pcm', 'audio/wav', 'audio/webm',
+  'audio/x-aac', 'audio/x-wav',
+]);
+const AI_ATTACHMENT_EXTENSIONS = {
+  '.pdf': 'application/pdf',
+  '.png': 'image/png',
+  '.jpg': 'image/jpeg',
+  '.jpeg': 'image/jpeg',
+  '.webp': 'image/webp',
+  '.aac': 'audio/aac',
+  '.flac': 'audio/flac',
+  '.mp3': 'audio/mpeg',
+  '.m4a': 'audio/mp4',
+  '.mp4': 'audio/mp4',
+  '.ogg': 'audio/ogg',
+  '.wav': 'audio/wav',
+  '.webm': 'audio/webm',
+};
+
+function getAiAttachmentMimeType(file) {
+  const declaredType = String(file.type || '').toLowerCase();
+  if (AI_SUPPORTED_ATTACHMENT_TYPES.has(declaredType)) return declaredType;
+  const extension = file.name.match(/\.[^.]+$/)?.[0]?.toLowerCase();
+  return AI_ATTACHMENT_EXTENSIONS[extension] || '';
+}
 
 aiFileInput.addEventListener('change', async (event) => {
   aiAttachment = event.target.files?.[0] || null;
@@ -1641,10 +1643,16 @@ aiFileInput.addEventListener('change', async (event) => {
 
   aiFileName.textContent = `Adjunto: ${aiAttachment.name}`;
   if (aiAttachment.type.startsWith('text/') || /\.(txt|md|csv|json)$/i.test(aiAttachment.name)) {
-    const text = await aiAttachment.text();
-    aiPrompt.value = `${aiPrompt.value.trim()}\n\nArchivo adjunto (${aiAttachment.name}):\n${text.slice(0, 50000)}`.trim();
-    setStatus(`Contenido de ${aiAttachment.name} cargado en el asistente.`);
-  } else if (aiAttachment.type === 'application/pdf' || ['image/png', 'image/jpeg', 'image/webp'].includes(aiAttachment.type) || /\.pdf$/i.test(aiAttachment.name)) {
+    try {
+      const text = await aiAttachment.text();
+      aiPrompt.value = `${aiPrompt.value.trim()}\n\nArchivo adjunto (${aiAttachment.name}):\n${text.slice(0, 50000)}`.trim();
+      setStatus(`Contenido de ${aiAttachment.name} cargado en el asistente.`);
+    } catch (error) {
+      aiAttachment = null;
+      aiFileName.textContent = 'No se pudo leer el archivo';
+      setStatus(`No se pudo leer el archivo adjunto: ${error.message}`);
+    }
+  } else if (AI_SUPPORTED_ATTACHMENT_TYPES.has(getAiAttachmentMimeType(aiAttachment))) {
     if (aiAttachment.size > 10 * 1024 * 1024) {
       aiFileName.textContent = `${aiAttachment.name} excede 10 MB`;
       aiAttachment = null;
@@ -1655,7 +1663,7 @@ aiFileInput.addEventListener('change', async (event) => {
   } else {
     aiFileName.textContent = `${aiAttachment.name}: formato no compatible`;
     aiAttachment = null;
-    setStatus('El asistente admite texto, PDF, PNG, JPEG, WebP y audio.');
+    setStatus('El asistente admite archivos de texto, PDF, PNG, JPEG, WebP y formatos comunes de audio.');
   }
 });
 
@@ -1673,27 +1681,17 @@ aiSendBtn.addEventListener('click', async () => {
   let attachmentContext = '';
   const attachments = [];
   try {
-    if (aiAttachment?.type?.startsWith('audio/')) {
-      setAssistantLoading(true, 'Preparando el audio adjunto...');
-      output.textContent = 'Preparando el audio adjunto...';
-      setStatus('Procesando el audio adjunto.');
-      const transcript = await transcribeAudioFile(aiAttachment);
-      if (!transcript) {
-        output.textContent = AI_RETRY_MESSAGE;
-        return;
-      }
-      attachmentContext = `Transcripción completa del audio ${aiAttachment.name}:\n${transcript}`;
-      prompt = `${prompt}\n\nUsa la transcripción del audio adjunto para responder. No digas que no puedes escuchar el archivo.`;
-    } else if (aiAttachment && (aiAttachment.type === 'application/pdf' || ['image/png', 'image/jpeg', 'image/webp'].includes(aiAttachment.type) || /\.pdf$/i.test(aiAttachment.name))) {
-      setAssistantLoading(true, 'Preparando el documento adjunto...');
+    if (aiAttachment && !aiAttachment.type.startsWith('text/') && !/\.(txt|md|csv|json)$/i.test(aiAttachment.name)) {
+      const mimeType = getAiAttachmentMimeType(aiAttachment);
+      if (!mimeType) throw new Error('El formato del archivo adjunto no es compatible.');
+      setAssistantLoading(true, 'Preparando el archivo adjunto...');
       const bytes = new Uint8Array(await aiAttachment.arrayBuffer());
       let binary = '';
       for (let offset = 0; offset < bytes.length; offset += 0x8000) {
         binary += String.fromCharCode(...bytes.subarray(offset, offset + 0x8000));
       }
-      const mimeType = aiAttachment.type || (aiAttachment.name.toLowerCase().endsWith('.pdf') ? 'application/pdf' : '');
       attachments.push({ mimeType, data: btoa(binary) });
-      attachmentContext = `Analiza el archivo adjunto ${aiAttachment.name} y basa la respuesta en su contenido.`;
+      attachmentContext = `Analiza el contenido real del archivo adjunto ${aiAttachment.name}.`;
     } else if (aiAttachment) {
       attachmentContext = `Archivo de texto ${aiAttachment.name} incluido en la solicitud.`;
     }
@@ -1705,9 +1703,10 @@ aiSendBtn.addEventListener('click', async () => {
       attachments,
       (text) => { output.textContent += text; },
     );
-  } catch {
-    output.textContent = AI_RETRY_MESSAGE;
-    setStatus(AI_RETRY_MESSAGE);
+  } catch (error) {
+    const message = error.message || 'No se pudo enviar la solicitud al asistente.';
+    output.textContent = `Error: ${message}`;
+    setStatus(message);
   } finally {
     setAssistantLoading(false);
   }

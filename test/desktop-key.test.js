@@ -29,7 +29,7 @@ async function startServer(port) {
       HOST: '127.0.0.1',
       PORT: String(port),
       NODE_ENV: 'desktop',
-      PILAR_DATA_PATH: dataDir,
+      STORAGE_DIR: dataDir,
       PILAR_ENV_PATH: envPath,
       PILAR_ALLOW_USER_API_KEY: '1',
       PILAR_REGISTRATION_CODES: '',

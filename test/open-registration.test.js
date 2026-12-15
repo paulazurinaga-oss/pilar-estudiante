@@ -24,7 +24,7 @@ test('allows production account registration without invitations when explicitly
     env: {
       ...process.env,
       NODE_ENV: 'production',
-      PILAR_DATA_PATH: dataDir,
+      STORAGE_DIR: dataDir,
       PILAR_OPEN_REGISTRATION: 'true',
       PILAR_REGISTRATION_CODES: '',
     },

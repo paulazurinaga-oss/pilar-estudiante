@@ -2,8 +2,8 @@ services:
   - type: web
     name: pilar-del-estudiante
     runtime: node
-    plan: free
-    buildCommand: npm ci
+    plan: starter
+    buildCommand: npm ci --omit=dev
     startCommand: npm start
     healthCheckPath: /api/health
     envVars:
@@ -11,29 +11,23 @@ services:
         value: production
       - key: HOST
         value: 0.0.0.0
-      - key: PILAR_PERSISTENCE
-        value: firebase
+      - key: STORAGE_DIR
+        value: /data/storage
       - key: PILAR_OPEN_REGISTRATION
-        value: "false"
+        value: "true"
       - key: PILAR_GEMINI_TIMEOUT_MS
         value: "600000"
-      - key: FIREBASE_PROJECT_ID
-        sync: false
-      - key: FIREBASE_SERVICE_ACCOUNT_JSON
-        sync: false
-      - key: FIREBASE_CLIENT_EMAIL
-        sync: false
-      - key: FIREBASE_PRIVATE_KEY
-        sync: false
-      - key: FIREBASE_DATABASE_URL
-        sync: false
-      - key: FIREBASE_WEB_API_KEY
-        sync: false
+      - key: PILAR_WEB_PRICE_ARS
+        value: "20000"
       - key: GEMINI_API_KEY
         sync: false
-      - key: PILAR_REGISTRATION_CODES
+      - key: MERCADOPAGO_ACCESS_TOKEN
         sync: false
-      - key: PILAR_LICENSE_CODES
+      - key: MERCADOPAGO_WEBHOOK_SECRET
         sync: false
       - key: PILAR_PUBLIC_URL
         sync: false
+    disk:
+      name: pilar-storage
+      mountPath: /data/storage
+      sizeGB: 10

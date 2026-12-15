@@ -6,21 +6,11 @@ const { useFirebasePersistence } = require('../src/services/persistenceConfig');
 
 const projectRoot = path.join(__dirname, '..');
 
-test('refuses to start on Render if Firebase persistence is not selected', () => {
-  const result = spawnSync(process.execPath, ['-e', "require('./server.js')"], {
-    cwd: projectRoot,
-    encoding: 'utf8',
-    env: {
-      ...process.env,
-      NODE_ENV: 'production',
-      HOST: '127.0.0.1',
-      PORT: '0',
-      RENDER_SERVICE_ID: 'test-render-service',
-      PILAR_PERSISTENCE: 'local',
-    },
-  });
-  assert.notEqual(result.status, 0);
-  assert.match(result.stderr, /Render requiere PILAR_PERSISTENCE=firebase/);
+test('allows persistent local storage on Render when explicitly selected', () => {
+  assert.equal(useFirebasePersistence({
+    RENDER_SERVICE_ID: 'test-render-service',
+    PILAR_PERSISTENCE: 'local',
+  }), false);
 });
 
 test('selects Firebase on Render when persistence is unset and service-account credentials exist', () => {
@@ -30,10 +20,10 @@ test('selects Firebase on Render when persistence is unset and service-account c
   }), true);
 });
 
-test('does not silently select local persistence on Render without Firebase credentials', () => {
-  assert.throws(() => useFirebasePersistence({
+test('selects local persistent storage on Render without Firebase credentials', () => {
+  assert.equal(useFirebasePersistence({
     RENDER_SERVICE_ID: 'test-render-service',
-  }), /Render requiere PILAR_PERSISTENCE=firebase o credenciales de Firebase configuradas/);
+  }), false);
 });
 
 test('fails fast instead of silently falling back when Firebase credentials are missing', () => {

@@ -9,15 +9,13 @@ function hasFirebaseCredentials(environment) {
 }
 
 function useFirebasePersistence(environment = process.env) {
-  const isRender = Boolean(environment.RENDER_SERVICE_ID);
   const configuredProvider = String(environment.PILAR_PERSISTENCE || '').trim().toLowerCase();
-  const firebaseSelected = configuredProvider === 'firebase'
-    || (!configuredProvider && isRender && hasFirebaseCredentials(environment));
-
-  if (isRender && !firebaseSelected) {
-    throw new Error('Render requiere PILAR_PERSISTENCE=firebase o credenciales de Firebase configuradas.');
+  if (configuredProvider === 'local') return false;
+  if (configuredProvider === 'firebase') return true;
+  if (configuredProvider && configuredProvider !== 'auto') {
+    throw new Error('PILAR_PERSISTENCE debe ser local, firebase o auto.');
   }
-  return firebaseSelected;
+  return hasFirebaseCredentials(environment);
 }
 
 module.exports = { useFirebasePersistence };

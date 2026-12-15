@@ -75,6 +75,6 @@ docker compose up -d --build
 
 No subas `.env` a GitHub. En el hosting configura `GEMINI_API_KEY` como secreto y usa HTTPS delante del puerto `3000`.
 
-Para publicar la web en Render Free con cuentas y datos Firebase, sigue [GUIA-DESPLIEGUE-RENDER.md](GUIA-DESPLIEGUE-RENDER.md). Antes de cambiar el servicio antiguo, exporta y migra la carpeta `storage`; no guardes el respaldo ni credenciales en el repositorio. Genera invitaciones/licencias individuales con `node tools/generate-license-codes.js invite 10` y `node tools/generate-license-codes.js license 10`; guarda sus salidas fuera del repo.
+Para publicar la web en Render Starter con almacenamiento persistente, sigue [GUIA-DESPLIEGUE-RENDER.md](GUIA-DESPLIEGUE-RENDER.md). Firebase es opcional; antes de cambiar el servicio antiguo, exporta y migra la carpeta `storage` si corresponde. No guardes respaldos ni credenciales en el repositorio.
 
-Render Free puede suspender el servicio por inactividad y Firebase/Gemini tienen cuotas finitas. Antes de invitar usuarios, valida HTTPS, registro, sesión, aislamiento entre dos cuentas, eliminación de cuenta, salud del modelo, una transcripción real y una generación de imagen real.
+Render, Firebase y Gemini tienen límites y costos que deben revisarse antes del lanzamiento. Antes de invitar usuarios, valida HTTPS, registro, sesión, aislamiento entre dos cuentas, eliminación de cuenta, salud del modelo, una transcripción real y una generación de imagen real.

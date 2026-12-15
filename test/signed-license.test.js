@@ -6,7 +6,7 @@ const path = require('node:path');
 const { after, test } = require('node:test');
 
 const dataDir = fs.mkdtempSync(path.join(os.tmpdir(), 'pilar-signed-license-'));
-process.env.PILAR_DATA_PATH = dataDir;
+process.env.STORAGE_DIR = dataDir;
 process.env.NODE_ENV = 'desktop';
 process.env.PILAR_REGISTRATION_CODES = '';
 process.env.PILAR_LICENSE_CODES = '';

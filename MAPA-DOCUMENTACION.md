@@ -28,7 +28,7 @@ Este mapa y varios documentos enlazados se crearon antes de la auditoría de lan
 
 ### Si quiero PUBLICAR en Render
 📖 [`GUIA-DESPLIEGUE-RENDER.md`](GUIA-DESPLIEGUE-RENDER.md)
-- Render Free y configuración Firebase
+- Render Starter, disco persistente y Firebase opcional
 - Migración de cuentas y archivos
 - Secretos, límites gratuitos y verificación
 

@@ -70,7 +70,7 @@ Los checks históricos de este documento no certifican el estado actual de produ
 |---------|-------------|--------|
 | `INFORME-TESTING-PILAR.md` | Informe completo de testing | ✅ Creado |
 | `RESUMEN-PAULA.md` | Resumen ejecutivo | ✅ Creado |
-| `GUIA-DESPLIEGUE-RENDER.md` | Despliegue Render Free y Firebase | ✅ Creado |
+| `GUIA-DESPLIEGUE-RENDER.md` | Despliegue Render Starter, disco persistente y Firebase opcional | ✅ Creado |
 | `DOCUMENTACION-TECNICA.md` | API, arquitectura, troubleshooting | ✅ Creado |
 | `GUIA-EMPAQUETADO.md` | Guía original (actualizada) | ✅ Existía |
 
@@ -87,7 +87,7 @@ Los checks históricos de este documento no certifican el estado actual de produ
 
 ### Backend
 - [x] `/api/health` - ✅ OK
-- [x] `/api/ai/chat` - ✅ OK (con fallback)
+- [x] `/api/ai/chat` - ✅ errores del proveedor comunicados claramente
 - [x] `/api/transcribe` - ✅ OK
 - [x] `/api/transcribe/jobs/{id}` - ✅ OK
 - [x] `/api/tts` - ✅ OK
@@ -117,7 +117,7 @@ Los checks históricos de este documento no certifican el estado actual de produ
 #### 2. Subir a GitHub (15 minutos)
 ```bash
 # En Git Bash:
-git remote add origin https://github.com/paula27081974/pilar-estudiante.git
+git remote add origin https://github.com/paulazurinaga-oss/pilar-estudiante.git
 git branch -M main
 git push -u origin main
 ```

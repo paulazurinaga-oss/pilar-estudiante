@@ -1,9 +1,10 @@
 const crypto = require('crypto');
 const fs = require('fs');
 const path = require('path');
+const { apiConfig } = require('./appConfig');
 const licensePublicKey = require('./licensePublicKey');
 
-const STORAGE_ROOT = process.env.PILAR_DATA_PATH || path.join(__dirname, '..', '..', 'storage');
+const STORAGE_ROOT = apiConfig.storage.baseDir;
 const USERS_FILE = path.join(STORAGE_ROOT, 'auth', 'users.json');
 const REDEEMED_LICENSES_FILE = path.join(STORAGE_ROOT, 'licenses', 'redeemed.json');
 const REDEEMED_INVITES_FILE = path.join(STORAGE_ROOT, 'licenses', 'invites.json');

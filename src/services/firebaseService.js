@@ -919,6 +919,14 @@ async function runAiJob(userId, initialJob) {
         folder: 'uploads',
       });
       response = { savedFile: image, mimeType: result.mimeType };
+    } else if (initialJob.type === 'infographic' && result?.mermaid) {
+      const savedFile = await saveTextFile({
+        userId,
+        fileName: `Mapa-${initialJob.id}.mmd`,
+        content: result.mermaid,
+        folder: 'uploads',
+      });
+      response = { ...result, savedFile };
     }
     await document.update({
       status: 'completed',

@@ -67,7 +67,7 @@ before(async () => {
       HOST: '127.0.0.1',
       PORT: String(port),
       NODE_ENV: 'test',
-      PILAR_DATA_PATH: dataDir,
+      STORAGE_DIR: dataDir,
       GEMINI_API_KEY: 'test-gemini-key',
       PILAR_REGISTRATION_CODES: '',
     },
@@ -124,19 +124,45 @@ test('streams chat deltas from the authenticated endpoint as server-sent events'
   assert.match(streamText, /event: done/);
   assert.match(streamText, /"text":"Respuesta"/);
   assert.match(streamText, /"text":" en streaming\."/);
-  assert.match(streamText, /"fallback":false/);
 });
 
-test('shows a friendly message instead of Gemini diagnostics after a persistent chat outage', async () => {
+test('returns a clear HTTP error instead of a simulated answer after a Gemini outage', async () => {
   const response = await fetch(`${baseUrl}/api/ai/chat`, {
     method: 'POST',
     headers: { 'content-type': 'application/json', cookie, accept: 'text/event-stream' },
     body: JSON.stringify({ prompt: 'simular fallo' }),
   });
-  const streamText = await response.text();
+  const body = await response.json();
+  assert.equal(response.status, 502);
+  assert.match(body.error, /Gemini/);
+  assert.doesNotMatch(body.error, /503|UNAVAILABLE|backend diagnostic|Gemini request failed/);
+});
+
+test('sends actual audio and PDF attachment bytes through Gemini inline data', async () => {
+  const response = await fetch(`${baseUrl}/api/ai/chat`, {
+    method: 'POST',
+    headers: { 'content-type': 'application/json', cookie, accept: 'text/event-stream' },
+    body: JSON.stringify({
+      prompt: 'Analiza los adjuntos',
+      attachments: [
+        { mimeType: 'application/pdf', data: 'AQID' },
+        { mimeType: 'audio/wav', data: 'BAUG' },
+      ],
+    }),
+  });
   assert.equal(response.status, 200);
-  assert.match(streamText, /El asistente está procesando los datos\. Por favor, aguarda unos instantes y reintenta\./);
-  assert.doesNotMatch(streamText, /503|UNAVAILABLE|backend diagnostic|Gemini request failed/);
+  assert.match(await response.text(), /event: done/);
+
+  const invalid = await fetch(`${baseUrl}/api/ai/chat`, {
+    method: 'POST',
+    headers: { 'content-type': 'application/json', cookie, accept: 'text/event-stream' },
+    body: JSON.stringify({
+      prompt: 'Analiza el adjunto',
+      attachments: [{ mimeType: 'application/octet-stream', data: 'AQID' }],
+    }),
+  });
+  assert.equal(invalid.status, 400);
+  assert.match((await invalid.json()).error, /Formato de archivo/);
 });
 
 test('queues infographic generation and returns its result through the job status route', async () => {
@@ -165,6 +191,14 @@ test('queues infographic generation and returns its result through the job statu
   }
   assert.equal(job.status, 'completed');
   assert.match(job.result.mermaid, /^flowchart TD/);
+  assert.ok(job.result.savedFile.relativePath);
+  const storedJobs = JSON.parse(fs.readFileSync(path.join(dataDir, 'jobs', 'ai-jobs.json'), 'utf8'));
+  assert.ok(storedJobs.some((entry) => entry.id === queued.jobId && entry.status === 'completed'));
+  assert.equal(Object.prototype.hasOwnProperty.call(job.result.savedFile, 'fullPath'), false);
+
+  const filesResponse = await fetch(`${baseUrl}/api/storage/files?folder=uploads`, { headers: { cookie } });
+  const files = await filesResponse.json();
+  assert.ok(files.files.some((file) => file.fileName === job.result.savedFile.fileName));
 });
 
 test('accepts audio for background transcription and immediately returns a job identifier', async () => {
@@ -180,4 +214,6 @@ test('accepts audio for background transcription and immediately returns a job i
   assert.ok(queued.jobId);
   assert.ok(['queued', 'preparing', 'processing'].includes(queued.status));
   assert.equal(queued.savedFile.originalName, 'prueba.wav');
+  const storedJobs = JSON.parse(fs.readFileSync(path.join(dataDir, 'jobs', 'transcription-jobs.json'), 'utf8'));
+  assert.ok(storedJobs.some((entry) => entry.id === queued.jobId && entry.userId));
 });

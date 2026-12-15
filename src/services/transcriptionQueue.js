@@ -3,6 +3,7 @@ const os = require('os');
 const path = require('path');
 const { spawn } = require('child_process');
 const { transcribeAudio } = require('./aiService');
+const { apiConfig } = require('./appConfig');
 
 function resolveFfmpegPath() {
   const candidates = [];
@@ -23,12 +24,50 @@ function resolveFfmpegPath() {
 
 const ffmpegPath = resolveFfmpegPath();
 
-const jobs = new Map();
+const JOBS_FILE = path.join(apiConfig.storage.jobsDir, 'transcription-jobs.json');
 const DEFAULT_CHUNK_DURATION_SECONDS = Number(process.env.PILAR_AUDIO_CHUNK_SECONDS || 20 * 60);
 const MAX_RECOMMENDED_AUDIO_SECONDS = 4 * 60 * 60;
 const MAX_ACTIVE_JOBS_PER_USER = 2;
 const MAX_ACTIVE_JOBS = 20;
 const FFMPEG_TIMEOUT_MS = 15 * 60 * 1000;
+
+function readJobs() {
+  try {
+    const stored = JSON.parse(fs.readFileSync(JOBS_FILE, 'utf8'));
+    return Array.isArray(stored) ? stored : [];
+  } catch (error) {
+    if (error.code === 'ENOENT') return [];
+    throw new Error('No se pudo leer la cola persistente de transcripciones.');
+  }
+}
+
+function persistJobs() {
+  fs.mkdirSync(path.dirname(JOBS_FILE), { recursive: true });
+  const temporary = `${JOBS_FILE}.${process.pid}.tmp`;
+  const stored = [...jobs.values()].map(({ tempDir, ...job }) => ({ ...job, tempDir: null }));
+  fs.writeFileSync(temporary, JSON.stringify(stored, null, 2), { mode: 0o600 });
+  fs.renameSync(temporary, JOBS_FILE);
+}
+
+const jobs = new Map(readJobs().map((job) => [job.id, { ...job, tempDir: null }]));
+
+function startJob(job) {
+  Object.defineProperty(job, 'abortController', {
+    value: new AbortController(),
+    enumerable: false,
+    writable: false,
+    configurable: true,
+  });
+  processJob(job, { filePath: job.filePath, mimeType: job.mimeType }).catch((error) => {
+    if (job.status !== 'cancelled') {
+      job.status = 'failed';
+      job.error = error.message;
+      job.message = 'La transcripción falló. Revisa el detalle técnico del servidor.';
+    }
+    job.finishedAt = Date.now();
+    persistJobs();
+  });
+}
 
 function activeJobCount(userId) {
   return Array.from(jobs.values()).filter((job) =>
@@ -102,20 +141,9 @@ function createJob({ id: requestedId, userId, filePath, fileName, mimeType, chun
     tempDir: null,
     filePath,
   };
-  Object.defineProperty(job, 'abortController', {
-    value: new AbortController(),
-    enumerable: false,
-    writable: false,
-  });
   jobs.set(id, job);
-  processJob(job, { filePath, mimeType }).catch((error) => {
-    if (job.status !== 'cancelled') {
-      job.status = 'failed';
-      job.error = error.message;
-      job.message = 'La transcripción falló. Revisa el detalle técnico del servidor.';
-    }
-    job.finishedAt = Date.now();
-  });
+  persistJobs();
+  setImmediate(() => startJob(job));
   return job;
 }
 
@@ -131,7 +159,37 @@ function cancelJob(id, userId) {
   job.abortController.abort();
   job.status = 'cancelled';
   job.message = 'Cancelando transcripción y limpiando archivos temporales...';
+  persistJobs();
   return true;
+}
+
+function resumeOutstandingJobs() {
+  let changed = false;
+  for (const job of jobs.values()) {
+    if (!['queued', 'preparing', 'processing', 'merging'].includes(job.status)) continue;
+    if (!job.filePath || !fs.existsSync(job.filePath)) {
+      job.status = 'failed';
+      job.error = 'No se encontró el audio guardado para reanudar la transcripción.';
+      job.message = 'No se pudo reanudar la transcripción después de reiniciar el servidor.';
+      job.finishedAt = Date.now();
+      changed = true;
+      continue;
+    }
+    job.status = 'queued';
+    job.progress = 0;
+    job.completedChunks = 0;
+    job.totalChunks = 0;
+    job.currentChunk = 0;
+    job.text = '';
+    job.error = null;
+    job.pausedReason = null;
+    job.cancelRequested = false;
+    job.tempDir = null;
+    job.message = 'Transcripción reanudada después de reiniciar el servidor.';
+    changed = true;
+    setImmediate(() => startJob(job));
+  }
+  if (changed) persistJobs();
 }
 
 function runFfmpeg(args) {
@@ -161,6 +219,7 @@ async function processJob(job, { filePath, mimeType }) {
   job.status = 'preparing';
   job.tempDir = workDir;
   job.message = 'Preparando audio y validando archivos.';
+  persistJobs();
 
   try {
     if (job.cancelRequested) {
@@ -188,6 +247,7 @@ async function processJob(job, { filePath, mimeType }) {
 
     job.totalChunks = chunks.length;
     job.status = 'processing';
+    persistJobs();
 
     const transcriptions = new Array(chunks.length);
 
@@ -220,6 +280,7 @@ async function processJob(job, { filePath, mimeType }) {
       transcriptions[index] = String(result.text || '').trim();
       job.completedChunks = index + 1;
       job.progress = Math.round(((index + 1) / job.totalChunks) * 100);
+      persistJobs();
     }
 
     job.status = 'merging';
@@ -229,6 +290,7 @@ async function processJob(job, { filePath, mimeType }) {
     job.status = 'completed';
     job.progress = 100;
     job.message = 'Completado. La transcripción final está lista.';
+    persistJobs();
   } catch (error) {
     if (job.cancelRequested) {
       job.status = 'cancelled';
@@ -243,11 +305,14 @@ async function processJob(job, { filePath, mimeType }) {
       job.message = 'No se pudo completar la transcripción. Revisa el detalle; si Gemini está temporalmente saturado, espera y reintenta.';
     }
     console.error(`[PILAR][transcribe] ${job.fileName} => ${job.error}`);
+    persistJobs();
   } finally {
     if (job.tempDir && fs.existsSync(job.tempDir)) {
       fs.rmSync(job.tempDir, { recursive: true, force: true });
     }
     job.finishedAt = Date.now();
+    job.tempDir = null;
+    persistJobs();
   }
 }
 
@@ -257,6 +322,7 @@ module.exports = {
   cancelJob,
   publicJob,
   activeJobCount,
+  resumeOutstandingJobs,
   cleanJoinedTranscription,
   DEFAULT_CHUNK_DURATION_SECONDS,
   MAX_RECOMMENDED_AUDIO_SECONDS,

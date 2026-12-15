@@ -4,6 +4,25 @@ const DEFAULT_GEMINI_REQUEST_TIMEOUT_MS = 10 * 60_000;
 const MAX_GEMINI_REQUEST_TIMEOUT_MS = 15 * 60_000;
 const MAX_GEMINI_RETRIES = 3;
 const RETRYABLE_GEMINI_STATUSES = new Set([429, 500, 502, 503, 504]);
+const MAX_AI_ATTACHMENT_BYTES = 10 * 1024 * 1024;
+const AI_ATTACHMENT_MIME_TYPES = new Set([
+  'application/pdf',
+  'image/png',
+  'image/jpeg',
+  'image/webp',
+  'audio/aac',
+  'audio/flac',
+  'audio/mp3',
+  'audio/mp4',
+  'audio/mpeg',
+  'audio/mpga',
+  'audio/ogg',
+  'audio/pcm',
+  'audio/wav',
+  'audio/webm',
+  'audio/x-aac',
+  'audio/x-wav',
+]);
 const configuredGeminiTimeout = process.env.PILAR_GEMINI_TIMEOUT_MS;
 const GEMINI_REQUEST_TIMEOUT_MS = configuredGeminiTimeout === undefined || configuredGeminiTimeout.trim() === ''
   ? DEFAULT_GEMINI_REQUEST_TIMEOUT_MS
@@ -55,7 +74,10 @@ function waitForRetry(delayMs, signal) {
 
 async function geminiRequest({ model, parts, signal, generationConfig }) {
   if (!apiConfig.gemini.apiKey) {
-    throw new Error('GEMINI_API_KEY no está configurada.');
+    const error = new Error('GEMINI_API_KEY no está configurada.');
+    error.status = 503;
+    error.code = 'PILAR_CONFIGURATION';
+    throw error;
   }
 
   const endpoint = `https://generativelanguage.googleapis.com/v1beta/models/${model}:generateContent?key=${encodeURIComponent(apiConfig.gemini.apiKey)}`;
@@ -111,7 +133,10 @@ async function geminiRequest({ model, parts, signal, generationConfig }) {
 
 async function geminiStreamRequest({ model, parts, signal, onText }) {
   if (!apiConfig.gemini.apiKey) {
-    throw new Error('GEMINI_API_KEY no está configurada.');
+    const error = new Error('GEMINI_API_KEY no está configurada.');
+    error.status = 503;
+    error.code = 'PILAR_CONFIGURATION';
+    throw error;
   }
 
   const endpoint = `https://generativelanguage.googleapis.com/v1beta/models/${model}:streamGenerateContent?alt=sse&key=${encodeURIComponent(apiConfig.gemini.apiKey)}`;
@@ -226,120 +251,80 @@ function isQuotaError(error) {
     || /429|RESOURCE_EXHAUSTED|quota/i.test(message);
 }
 
-function buildAiFallback(prompt, context = '') {
-  const combined = `${prompt || ''} ${context || ''}`.toLowerCase();
-
-  if (combined.includes('resum') || combined.includes('summary')) {
-    return `Resumen:
-- Idea principal: el contenido gira en torno a ${prompt || 'el tema principal'}.
-- Objetivo: entender conceptos, método y aplicación práctica.
-- Recomendación: conviértelo en fichas, preguntas y un esquema breve.`;
-  }
-
-  if (combined.includes('explica') || combined.includes('concept')) {
-    return `Explicación:
-1. Define el concepto clave.
-2. Relaciónalo con la intención del estudio.
-3. Aplica un ejemplo simple y una conclusión breve.`;
-  }
-
-  if (combined.includes('mapa') || combined.includes('esquema')) {
-    return `Mapa conceptual:
-Tema central → ${prompt || 'Concepto principal'}
-├─ idea clave
-├─ ejemplo
-├─ comparación
-└─ idea final`;
-  }
-
-  if (combined.includes('pdf') || combined.includes('documento')) {
-    return `Trabajo con documento:
-- Se revisa el contenido principal.
-- Se extraen ideas, fechas y palabras clave.
-- Se crea un resumen y una ficha de estudio lista para usar.`;
-  }
-
-  if (combined.includes('audio') || combined.includes('transcri')) {
-    return `Revisión de audio:
-- Se extraen ideas principales.
-- Se ordenan ejemplos, conceptos y dudas.
-- Se prepara un resumen y un esquema de estudio.`;
-  }
-
-  return `Respuesta específica para: "${prompt || 'tu solicitud'}".
-
-Se puede trabajar de forma ordenada con:
-- resumen breve
-- explicación clara
-- esquema o mapa conceptual
-- preguntas de repaso
-- material listo para estudiar.`;
-}
-
 function buildAssistantParts(prompt, context, attachments) {
+  const promptText = String(prompt || '').trim();
+  const contextText = String(context || '');
+  if (!promptText && !contextText) {
+    const error = new Error('Escribe una consulta antes de enviar el mensaje.');
+    error.status = 400;
+    error.code = 'PILAR_INPUT';
+    throw error;
+  }
+  if (promptText.length > 200_000 || contextText.length > 200_000) {
+    const error = new Error('El texto supera el límite permitido para una consulta.');
+    error.status = 400;
+    error.code = 'PILAR_INPUT';
+    throw error;
+  }
+  if (!Array.isArray(attachments) || attachments.length > 4) {
+    const error = new Error('Adjunta hasta 4 archivos compatibles.');
+    error.status = 400;
+    error.code = 'PILAR_INPUT';
+    throw error;
+  }
   const parts = [{
-    text: `Eres el asistente académico de PILAR del estudiante. Responde con precisión, claridad y estructura útil para estudiar.\n${context ? `${context}\n` : ''}${prompt}`,
+    text: `Eres el asistente académico de PILAR del estudiante. Responde con precisión, claridad y estructura útil para estudiar.\n${contextText ? `${contextText}\n` : ''}${promptText}`,
   }];
   let totalBytes = 0;
   for (const attachment of attachments) {
-    const mimeType = String(attachment.mimeType || '');
+    const mimeType = String(attachment?.mimeType || '').toLowerCase();
     const data = String(attachment.data || '');
+    if (!AI_ATTACHMENT_MIME_TYPES.has(mimeType)) {
+      const error = new Error(`Formato de archivo no compatible: ${mimeType || 'desconocido'}.`);
+      error.status = 400;
+      error.code = 'PILAR_INPUT';
+      throw error;
+    }
+    if (!/^(?:[A-Za-z0-9+/]{4})*(?:[A-Za-z0-9+/]{2}==|[A-Za-z0-9+/]{3}=)?$/.test(data)) {
+      const error = new Error('Los datos del archivo adjunto no tienen un formato válido.');
+      error.status = 400;
+      error.code = 'PILAR_INPUT';
+      throw error;
+    }
     const buffer = Buffer.from(data, 'base64');
     totalBytes += buffer.length;
-    if (!['application/pdf', 'image/png', 'image/jpeg', 'image/webp'].includes(mimeType)) {
-      throw new Error(`Tipo de archivo no admitido para análisis: ${mimeType || 'desconocido'}.`);
-    }
-    if (!buffer.length || totalBytes > 12 * 1024 * 1024) {
-      throw new Error('Los archivos adjuntos superan el límite conjunto de 12 MB o están vacíos.');
+    if (!buffer.length || totalBytes > MAX_AI_ATTACHMENT_BYTES) {
+      const error = new Error('Los adjuntos deben contener datos y no superar 10 MB en total.');
+      error.status = 400;
+      error.code = 'PILAR_INPUT';
+      throw error;
     }
     parts.push({ inline_data: { mime_type: mimeType, data: buffer.toString('base64') } });
   }
   return parts;
 }
 
-function assistantFailure(error) {
-  const errorDetail = error?.message || 'Error desconocido';
-  const quotaExceeded = isQuotaError(error);
-  console.error(`[PILAR][ai-chat] ${errorDetail}`);
-  const userMessage = 'El asistente está procesando los datos. Por favor, aguarda unos instantes y reintenta.';
-  return { content: userMessage, fallback: true, userMessage, quotaExceeded };
-}
-
 async function generateAssistantReply(prompt, context = '', attachments = []) {
-  try {
-    const parts = buildAssistantParts(prompt, context, attachments);
-    const data = await geminiRequest({
-      model: apiConfig.gemini.model,
-      parts,
-    });
+  const parts = buildAssistantParts(prompt, context, attachments);
+  const data = await geminiRequest({
+    model: apiConfig.gemini.model,
+    parts,
+  });
 
-    const content = extractGeminiText(data);
-    if (!content) throw new Error('Gemini no devolvió contenido.');
-    return {
-      content,
-      fallback: false,
-    };
-  } catch (error) {
-    return assistantFailure(error);
-  }
+  const content = extractGeminiText(data);
+  if (!content) throw new Error('Gemini no devolvió contenido.');
+  return { content };
 }
 
 async function generateAssistantReplyStream(prompt, context = '', attachments = [], onText, signal) {
-  try {
-    const parts = buildAssistantParts(prompt, context, attachments);
-    const content = await geminiStreamRequest({
-      model: apiConfig.gemini.model,
-      parts,
-      signal,
-      onText,
-    });
-    return { content, fallback: false, quotaExceeded: false };
-  } catch (error) {
-    if (signal?.aborted) throw error;
-    const result = assistantFailure(error);
-    await onText(result.content);
-    return result;
-  }
+  const parts = buildAssistantParts(prompt, context, attachments);
+  const content = await geminiStreamRequest({
+    model: apiConfig.gemini.model,
+    parts,
+    signal,
+    onText,
+  });
+  return { content };
 }
 
 async function generateImage(prompt) {
@@ -446,9 +431,9 @@ async function textToSpeech({ text, voice = 'alloy' }) {
 module.exports = {
   generateAssistantReply,
   generateAssistantReplyStream,
+  buildAssistantParts,
   generateImage,
   generateInfographic,
   transcribeAudio,
   textToSpeech,
-  buildAiFallback,
 };
