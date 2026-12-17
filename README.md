@@ -89,7 +89,7 @@ npm run desktop
 - Almacenamiento JSON por usuario en el disco persistente como alternativa
 
 **IA:**
-- Google Gemini API (gemini-flash-latest)
+- Google Gemini API (gemini-2.5-flash), con timeout de 20 segundos
 - Reintentos limitados para fallos temporales
 
 ### Estado comercial
@@ -141,7 +141,7 @@ Ver documentación completa en [DOCUMENTACION-TECNICA.md](DOCUMENTACION-TECNICA.
 ### Variables de Entorno
 ```env
 GEMINI_API_KEY=tu_api_key_aqui
-GEMINI_MODEL=gemini-flash-latest
+GEMINI_MODEL=gemini-2.5-flash
 NODE_ENV=production
 PORT=3000
 ```

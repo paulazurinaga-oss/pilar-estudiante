@@ -1,6 +1,7 @@
 const assert = require('node:assert/strict');
 const { afterEach, test } = require('node:test');
 process.env.GEMINI_API_KEY = 'test-gemini-key-not-real';
+const { apiConfig } = require('../src/services/appConfig');
 const {
   generateAssistantReply,
   generateAssistantReplyStream,
@@ -106,24 +107,72 @@ test('rejects malformed or unsupported assistant attachments as client errors', 
     () => buildAssistantParts('Analiza', '', [{ mimeType: 'application/octet-stream', data: 'YWJj' }]),
     (error) => error.status === 400,
   );
+  assert.throws(
+    () => buildAssistantParts('Analiza', '', [{
+      mimeType: 'application/vnd.openxmlformats-officedocument.wordprocessingml.document',
+      data: 'YWJj',
+    }]),
+    (error) => error.status === 400 && /DOCX/.test(error.message),
+  );
 });
 
-test('allows up to ten minutes for a Gemini request by default', async () => {
+test('uses the fast Gemini model and a 20-second request timeout by default', async () => {
   const originalTimeout = AbortSignal.timeout;
   const timeoutValues = [];
+  let endpoint;
   AbortSignal.timeout = (milliseconds) => {
     timeoutValues.push(milliseconds);
     return originalTimeout.call(AbortSignal, milliseconds);
   };
-  global.fetch = async () => geminiSuccess('Respuesta dentro del límite');
+  global.fetch = async (url) => {
+    endpoint = String(url);
+    return geminiSuccess('Respuesta dentro del límite');
+  };
 
   try {
     const result = await generateAssistantReply('Explica el tema');
     assert.equal(result.content, 'Respuesta dentro del límite');
-    assert.deepEqual(timeoutValues, [10 * 60_000]);
+    assert.equal(apiConfig.gemini.model, 'gemini-2.5-flash');
+    assert.match(endpoint, /models\/gemini-2\.5-flash:generateContent/);
+    assert.deepEqual(timeoutValues, [20_000]);
   } finally {
     AbortSignal.timeout = originalTimeout;
   }
+});
+
+test('extracts DOCX text instead of forwarding its compressed file to Gemini', () => {
+  const fileName = Buffer.from('word/document.xml');
+  const xml = Buffer.from('<w:document><w:body><w:p><w:r><w:t>Hola &amp; mundo</w:t></w:r></w:p></w:body></w:document>');
+  const localHeader = Buffer.alloc(30);
+  localHeader.writeUInt32LE(0x04034b50, 0);
+  localHeader.writeUInt16LE(20, 4);
+  localHeader.writeUInt16LE(0, 8);
+  localHeader.writeUInt32LE(xml.length, 18);
+  localHeader.writeUInt32LE(xml.length, 22);
+  localHeader.writeUInt16LE(fileName.length, 26);
+  const centralHeader = Buffer.alloc(46);
+  centralHeader.writeUInt32LE(0x02014b50, 0);
+  centralHeader.writeUInt16LE(20, 4);
+  centralHeader.writeUInt16LE(20, 6);
+  centralHeader.writeUInt32LE(xml.length, 24);
+  centralHeader.writeUInt32LE(xml.length, 20);
+  centralHeader.writeUInt32LE(xml.length, 24);
+  centralHeader.writeUInt16LE(fileName.length, 28);
+  const localEntry = Buffer.concat([localHeader, fileName, xml]);
+  const centralEntry = Buffer.concat([centralHeader, fileName]);
+  const endRecord = Buffer.alloc(22);
+  endRecord.writeUInt32LE(0x06054b50, 0);
+  endRecord.writeUInt16LE(1, 8);
+  endRecord.writeUInt16LE(1, 10);
+  endRecord.writeUInt32LE(centralEntry.length, 12);
+  endRecord.writeUInt32LE(localEntry.length, 16);
+  const docx = Buffer.concat([localEntry, centralEntry, endRecord]).toString('base64');
+  const parts = buildAssistantParts('Analiza el documento', '', [{
+    mimeType: 'application/vnd.openxmlformats-officedocument.wordprocessingml.document',
+    data: docx,
+  }]);
+
+  assert.deepEqual(parts[1], { text: 'Texto extraído del archivo DOCX:\nHola & mundo' });
 });
 
 test('streams Gemini text chunks without trimming their whitespace', async () => {

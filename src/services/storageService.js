@@ -1,6 +1,8 @@
 const fs = require('fs');
 const path = require('path');
 const { apiConfig } = require('./appConfig');
+const metadataLocks = new Map();
+const fileSystem = fs.promises;
 
 function ensureDir(dirPath) {
   fs.mkdirSync(dirPath, { recursive: true });
@@ -21,29 +23,42 @@ function metadataPath(userId, folder) {
   return path.join(targetDir, '.pilar-metadata.json');
 }
 
-function readMetadata(userId, folder) {
+async function readMetadata(userId, folder) {
   try {
-    return JSON.parse(fs.readFileSync(metadataPath(userId, folder), 'utf8'));
+    return JSON.parse(await fileSystem.readFile(metadataPath(userId, folder), 'utf8'));
   } catch {
     return {};
   }
 }
 
-function writeMetadata(userId, folder, metadata) {
-  fs.writeFileSync(metadataPath(userId, folder), JSON.stringify(metadata, null, 2), 'utf8');
+async function updateMetadata(userId, folder, update) {
+  const filePath = metadataPath(userId, folder);
+  const previous = metadataLocks.get(filePath) || Promise.resolve();
+  const operation = previous.catch(() => {}).then(async () => {
+    const metadata = await readMetadata(userId, folder);
+    update(metadata);
+    const temporaryPath = `${filePath}.${process.pid}.${Math.random().toString(36).slice(2)}.tmp`;
+    await fileSystem.writeFile(temporaryPath, JSON.stringify(metadata, null, 2), 'utf8');
+    await fileSystem.rename(temporaryPath, filePath);
+  });
+  metadataLocks.set(filePath, operation);
+  try {
+    await operation;
+  } finally {
+    if (metadataLocks.get(filePath) === operation) metadataLocks.delete(filePath);
+  }
 }
 
-function saveBinaryFile({ userId, fileName, buffer, mimeType = 'application/octet-stream', folder = 'uploads' }) {
+async function saveBinaryFile({ userId, fileName, buffer, mimeType = 'application/octet-stream', folder = 'uploads' }) {
   const targetDir = resolveFolder(userId, folder);
   ensureDir(targetDir);
 
   const safeName = path.basename(fileName).replace(/[\\/:*?"<>|]/g, '_');
   const fullPath = path.join(targetDir, safeName);
-  fs.writeFileSync(fullPath, buffer);
-
-  const metadata = readMetadata(userId, folder);
-  metadata[safeName] = { mimeType, originalName: fileName };
-  writeMetadata(userId, folder, metadata);
+  await fileSystem.writeFile(fullPath, buffer);
+  await updateMetadata(userId, folder, (metadata) => {
+    metadata[safeName] = { mimeType, originalName: fileName };
+  });
 
   const savedFile = {
     fileName: safeName,
@@ -54,16 +69,17 @@ function saveBinaryFile({ userId, fileName, buffer, mimeType = 'application/octe
   return savedFile;
 }
 
-function listFiles({ userId, folder = 'uploads' }) {
+async function listFiles({ userId, folder = 'uploads' }) {
   const targetDir = resolveFolder(userId, folder);
   ensureDir(targetDir);
-  const metadata = readMetadata(userId, folder);
-
-  return fs.readdirSync(targetDir, { withFileTypes: true })
+  const [metadata, entries] = await Promise.all([
+    readMetadata(userId, folder),
+    fileSystem.readdir(targetDir, { withFileTypes: true }),
+  ]);
+  const files = await Promise.all(entries
     .filter((entry) => entry.isFile() && entry.name !== '.pilar-metadata.json')
-    .map((entry) => {
-      const fullPath = path.join(targetDir, entry.name);
-      const stats = fs.statSync(fullPath);
+    .map(async (entry) => {
+      const stats = await fileSystem.stat(path.join(targetDir, entry.name));
       return {
         fileName: entry.name,
         originalName: metadata[entry.name]?.originalName || entry.name,
@@ -73,27 +89,29 @@ function listFiles({ userId, folder = 'uploads' }) {
         relativePath: `/storage/${userId}/${folder}/${encodeURIComponent(entry.name)}`,
         folder,
       };
-    })
-    .sort((a, b) => b.modifiedAt.localeCompare(a.modifiedAt));
+    }));
+  return files.sort((a, b) => b.modifiedAt.localeCompare(a.modifiedAt));
 }
 
-function deleteFile({ userId, folder = 'uploads', fileName }) {
+async function deleteFile({ userId, folder = 'uploads', fileName }) {
   const targetDir = resolveFolder(userId, folder);
   const safeName = path.basename(fileName);
   const fullPath = path.join(targetDir, safeName);
 
-  if (!fs.existsSync(fullPath)) {
-    return false;
+  try {
+    await fileSystem.unlink(fullPath);
+  } catch (error) {
+    if (error.code === 'ENOENT') return false;
+    throw error;
   }
 
-  fs.unlinkSync(fullPath);
-  const metadata = readMetadata(userId, folder);
-  delete metadata[safeName];
-  writeMetadata(userId, folder, metadata);
+  await updateMetadata(userId, folder, (metadata) => {
+    delete metadata[safeName];
+  });
   return true;
 }
 
-function saveTextFile({ userId, fileName, content, folder = 'uploads' }) {
+async function saveTextFile({ userId, fileName, content, folder = 'uploads' }) {
   return saveBinaryFile({
     userId,
     fileName,

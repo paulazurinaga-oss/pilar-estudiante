@@ -15,7 +15,7 @@ const useFirebasePersistence = selectFirebasePersistence();
 const firebaseService = useFirebasePersistence ? require('./src/services/firebaseService') : null;
 if (useFirebasePersistence) firebaseService.assertConfigured();
 
-const persistence = useFirebasePersistence ? firebaseService : {
+const persistenceProvider = useFirebasePersistence ? firebaseService : {
   ...localAuth,
   ...localUserData,
   ...localPayments,
@@ -25,6 +25,28 @@ const persistence = useFirebasePersistence ? firebaseService : {
   getTranscriptionJob: localTranscription.getJob,
   cancelTranscriptionJob: localTranscription.cancelJob,
 };
+const PERSISTENCE_TIMEOUT_MS = 5_000;
+const persistence = new Proxy(persistenceProvider, {
+  get(target, property) {
+    const method = target[property];
+    if (typeof method !== 'function') return method;
+    return (...args) => {
+      const result = method.apply(target, args);
+      if (!result || typeof result.then !== 'function') return result;
+      let timer;
+      const timeout = new Promise((resolve, reject) => {
+        timer = setTimeout(() => {
+          const error = new Error('El almacenamiento tardó demasiado. Inténtalo de nuevo.');
+          error.status = 503;
+          error.code = 'PILAR_PERSISTENCE_TIMEOUT';
+          reject(error);
+        }, PERSISTENCE_TIMEOUT_MS);
+        timer.unref();
+      });
+      return Promise.race([result, timeout]).finally(() => clearTimeout(timer));
+    };
+  },
+});
 
 const hostname = apiConfig.host;
 const port = apiConfig.port;
@@ -73,6 +95,10 @@ function sendJson(res, statusCode, payload) {
     'X-Content-Type-Options': 'nosniff',
   });
   res.end(JSON.stringify(payload));
+}
+
+function persistenceErrorStatus(error, fallbackStatus) {
+  return error?.code === 'PILAR_PERSISTENCE_TIMEOUT' ? 503 : fallbackStatus;
 }
 
 function writeSse(res, event, payload) {
@@ -282,7 +308,7 @@ async function handleRoutes(req, res) {
       res.setHeader('Set-Cookie', cookie);
       sendJson(res, 200, { user: session.user, expiresAt: session.expiresAt });
     } catch (error) {
-      sendJson(res, 400, { error: error.message || 'No se pudo iniciar la sesión.' });
+      sendJson(res, persistenceErrorStatus(error, 400), { error: error.message || 'No se pudo iniciar la sesión.' });
     }
     return;
   }
@@ -316,7 +342,7 @@ async function handleRoutes(req, res) {
       res.setHeader('Set-Cookie', 'pilar_session=; Path=/; HttpOnly; SameSite=Strict; Max-Age=0');
       sendJson(res, 200, { ok: true, message: 'La cuenta y sus archivos se eliminaron.' });
     } catch (error) {
-      sendJson(res, 400, { error: error.message || 'No se pudo eliminar la cuenta.' });
+      sendJson(res, persistenceErrorStatus(error, 400), { error: error.message || 'No se pudo eliminar la cuenta.' });
     }
     return;
   }
@@ -346,7 +372,7 @@ async function handleRoutes(req, res) {
       const user = await persistence.redeemLicense(activeUser.id, payload.code);
       sendJson(res, 200, { user, message: 'Licencia activada correctamente.' });
     } catch (error) {
-      sendJson(res, 400, { error: error.message || 'No se pudo activar la licencia.' });
+      sendJson(res, persistenceErrorStatus(error, 400), { error: error.message || 'No se pudo activar la licencia.' });
     }
     return;
   }
@@ -479,7 +505,7 @@ async function handleRoutes(req, res) {
       const payload = JSON.parse((await readRequestBody(req)).toString() || '{}');
       sendJson(res, 200, { folders: await persistence.saveFolders(req.user.id, payload.folders) });
     } catch (error) {
-      sendJson(res, 400, { error: error.message || 'No se pudieron guardar las carpetas.' });
+      sendJson(res, persistenceErrorStatus(error, 400), { error: error.message || 'No se pudieron guardar las carpetas.' });
     }
     return;
   }
@@ -708,7 +734,7 @@ async function handleRoutes(req, res) {
         chunkMinutes: Math.round(chunkSeconds / 60),
       });
     } catch (error) {
-      sendJson(res, 500, { error: error.message || 'No se pudo transcribir el archivo.' });
+      sendJson(res, persistenceErrorStatus(error, 500), { error: error.message || 'No se pudo transcribir el archivo.' });
     }
     return;
   }
@@ -780,7 +806,7 @@ async function handleRoutes(req, res) {
       const saved = await persistence.saveTextFile({ userId: req.user.id, fileName, content, folder: 'uploads' });
       sendJson(res, 200, { message: `Contenido guardado: ${saved.fileName}`, savedFile: saved });
     } catch (error) {
-      sendJson(res, 500, { error: error.message || 'No se pudo guardar el contenido.' });
+      sendJson(res, persistenceErrorStatus(error, 500), { error: error.message || 'No se pudo guardar el contenido.' });
     }
     return;
   }
@@ -812,7 +838,7 @@ async function handleRoutes(req, res) {
       });
       sendJson(res, 200, { savedFile });
     } catch (error) {
-      sendJson(res, 400, { error: error.message || 'No se pudo guardar la imagen.' });
+      sendJson(res, persistenceErrorStatus(error, 400), { error: error.message || 'No se pudo guardar la imagen.' });
     }
     return;
   }
@@ -874,7 +900,7 @@ async function handleRoutes(req, res) {
       });
       sendJson(res, 200, { savedFile: saved, mimeType: file.mimeType });
     } catch (error) {
-      sendJson(res, 500, { error: error.message || 'No se pudo subir el archivo.' });
+      sendJson(res, persistenceErrorStatus(error, 500), { error: error.message || 'No se pudo subir el archivo.' });
     }
     return;
   }
@@ -901,7 +927,7 @@ async function handleRoutes(req, res) {
       const saved = await persistence.saveBinaryFile({ userId: req.user.id, fileName: file.fileName || 'document.pdf', buffer: file.buffer, mimeType: file.mimeType, folder: 'pdfs' });
       sendJson(res, 200, { message: `PDF guardado en la carpeta ${apiConfig.storage.pdfDir}.`, savedFile: saved });
     } catch (error) {
-      sendJson(res, 500, { error: error.message || 'No se pudo guardar el PDF.' });
+      sendJson(res, persistenceErrorStatus(error, 500), { error: error.message || 'No se pudo guardar el PDF.' });
     }
     return;
   }
@@ -1029,7 +1055,9 @@ const server = http.createServer((req, res) => {
   res.setHeader('Permissions-Policy', 'camera=(), microphone=(), geolocation=()');
   res.setHeader('Content-Security-Policy', "default-src 'self'; script-src 'self' https://cdn.jsdelivr.net; style-src 'self' 'unsafe-inline' https://fonts.googleapis.com; font-src 'self' https://fonts.gstatic.com; img-src 'self' data: blob:; media-src 'self' blob:; connect-src 'self'; object-src 'none'; base-uri 'self'; frame-ancestors 'none'; form-action 'self'");
   handleRoutes(req, res).catch((error) => {
-    sendJson(res, 500, { error: error.message || 'Error del servidor.' });
+    sendJson(res, error.code === 'PILAR_PERSISTENCE_TIMEOUT' ? 503 : 500, {
+      error: error.message || 'Error del servidor.',
+    });
   });
 });
 

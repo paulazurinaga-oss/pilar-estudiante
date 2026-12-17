@@ -1,12 +1,14 @@
 const { apiConfig } = require('./appConfig');
+const zlib = require('zlib');
 
-const DEFAULT_GEMINI_REQUEST_TIMEOUT_MS = 10 * 60_000;
-const MAX_GEMINI_REQUEST_TIMEOUT_MS = 15 * 60_000;
+const DEFAULT_GEMINI_REQUEST_TIMEOUT_MS = 20_000;
+const MAX_GEMINI_REQUEST_TIMEOUT_MS = 20_000;
 const MAX_GEMINI_RETRIES = 3;
 const RETRYABLE_GEMINI_STATUSES = new Set([429, 500, 502, 503, 504]);
 const MAX_AI_ATTACHMENT_BYTES = 10 * 1024 * 1024;
 const AI_ATTACHMENT_MIME_TYPES = new Set([
   'application/pdf',
+  'application/vnd.openxmlformats-officedocument.wordprocessingml.document',
   'image/png',
   'image/jpeg',
   'image/webp',
@@ -251,6 +253,63 @@ function isQuotaError(error) {
     || /429|RESOURCE_EXHAUSTED|quota/i.test(message);
 }
 
+function extractDocxText(buffer) {
+  const endRecordOffset = buffer.lastIndexOf(Buffer.from([0x50, 0x4b, 0x05, 0x06]));
+  if (endRecordOffset < 0 || endRecordOffset + 22 > buffer.length) {
+    throw new Error('El archivo DOCX no contiene una estructura ZIP válida.');
+  }
+
+  const entryCount = buffer.readUInt16LE(endRecordOffset + 10);
+  let entryOffset = buffer.readUInt32LE(endRecordOffset + 16);
+  let documentXml;
+  for (let index = 0; index < entryCount; index += 1) {
+    if (entryOffset + 46 > buffer.length || buffer.readUInt32LE(entryOffset) !== 0x02014b50) {
+      throw new Error('El archivo DOCX no contiene una estructura ZIP válida.');
+    }
+    const fileNameLength = buffer.readUInt16LE(entryOffset + 28);
+    const extraLength = buffer.readUInt16LE(entryOffset + 30);
+    const commentLength = buffer.readUInt16LE(entryOffset + 32);
+    const fileName = buffer.toString('utf8', entryOffset + 46, entryOffset + 46 + fileNameLength);
+    if (fileName === 'word/document.xml') {
+      const method = buffer.readUInt16LE(entryOffset + 10);
+      const compressedSize = buffer.readUInt32LE(entryOffset + 20);
+      const localOffset = buffer.readUInt32LE(entryOffset + 42);
+      if (localOffset + 30 > buffer.length || buffer.readUInt32LE(localOffset) !== 0x04034b50) {
+        throw new Error('El archivo DOCX no contiene una estructura ZIP válida.');
+      }
+      const localNameLength = buffer.readUInt16LE(localOffset + 26);
+      const localExtraLength = buffer.readUInt16LE(localOffset + 28);
+      const dataOffset = localOffset + 30 + localNameLength + localExtraLength;
+      if (dataOffset + compressedSize > buffer.length) {
+        throw new Error('El archivo DOCX está incompleto.');
+      }
+      const compressed = buffer.subarray(dataOffset, dataOffset + compressedSize);
+      if (method === 0) documentXml = compressed;
+      else if (method === 8) documentXml = zlib.inflateRawSync(compressed, { maxOutputLength: 2 * 1024 * 1024 });
+      else throw new Error('El método de compresión del archivo DOCX no es compatible.');
+      break;
+    }
+    entryOffset += 46 + fileNameLength + extraLength + commentLength;
+  }
+
+  if (!documentXml) throw new Error('El archivo DOCX no contiene texto de documento.');
+  const decodeXml = (text) => text.replace(/&(#x[0-9a-f]+|#\d+|amp|lt|gt|quot|apos);/gi, (entity, value) => {
+    if (value[0] === '#') {
+      const codePoint = value[1].toLowerCase() === 'x'
+        ? Number.parseInt(value.slice(2), 16)
+        : Number.parseInt(value.slice(1), 10);
+      return Number.isInteger(codePoint) && codePoint <= 0x10ffff ? String.fromCodePoint(codePoint) : '';
+    }
+    return { amp: '&', lt: '<', gt: '>', quot: '"', apos: "'" }[value.toLowerCase()];
+  });
+  const text = Array.from(documentXml.toString('utf8').matchAll(/<w:t(?:\s[^>]*)?>([\s\S]*?)<\/w:t>/g), (match) => decodeXml(match[1]))
+    .join(' ')
+    .trim()
+    .slice(0, 100_000);
+  if (!text) throw new Error('El archivo DOCX no contiene texto extraíble.');
+  return text;
+}
+
 function buildAssistantParts(prompt, context, attachments) {
   const promptText = String(prompt || '').trim();
   const contextText = String(context || '');
@@ -278,7 +337,7 @@ function buildAssistantParts(prompt, context, attachments) {
   let totalBytes = 0;
   for (const attachment of attachments) {
     const mimeType = String(attachment?.mimeType || '').toLowerCase();
-    const data = String(attachment.data || '');
+    const data = String(attachment?.data || '');
     if (!AI_ATTACHMENT_MIME_TYPES.has(mimeType)) {
       const error = new Error(`Formato de archivo no compatible: ${mimeType || 'desconocido'}.`);
       error.status = 400;
@@ -291,15 +350,27 @@ function buildAssistantParts(prompt, context, attachments) {
       error.code = 'PILAR_INPUT';
       throw error;
     }
-    const buffer = Buffer.from(data, 'base64');
-    totalBytes += buffer.length;
-    if (!buffer.length || totalBytes > MAX_AI_ATTACHMENT_BYTES) {
+    const padding = data.endsWith('==') ? 2 : data.endsWith('=') ? 1 : 0;
+    const byteLength = Math.floor(data.length * 3 / 4) - padding;
+    totalBytes += byteLength;
+    if (!byteLength || totalBytes > MAX_AI_ATTACHMENT_BYTES) {
       const error = new Error('Los adjuntos deben contener datos y no superar 10 MB en total.');
       error.status = 400;
       error.code = 'PILAR_INPUT';
       throw error;
     }
-    parts.push({ inline_data: { mime_type: mimeType, data: buffer.toString('base64') } });
+    if (mimeType === 'application/vnd.openxmlformats-officedocument.wordprocessingml.document') {
+      try {
+        parts.push({ text: `Texto extraído del archivo DOCX:\n${extractDocxText(Buffer.from(data, 'base64'))}` });
+      } catch (cause) {
+        const error = new Error(`No se pudo leer el archivo DOCX: ${cause.message}`);
+        error.status = 400;
+        error.code = 'PILAR_INPUT';
+        throw error;
+      }
+    } else {
+      parts.push({ inline_data: { mime_type: mimeType, data } });
+    }
   }
   return parts;
 }

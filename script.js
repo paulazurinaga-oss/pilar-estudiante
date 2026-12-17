@@ -181,6 +181,7 @@ async function runGlobalAction(action) {
     else if (state.activeTab === 'asistente') {
       aiPrompt.value = '';
       document.getElementById('aiOutput').textContent = '';
+      clearAiAttachment();
     } else if (state.activeTab === 'imagenes') {
       latestInfographic = null;
       infographicCode.textContent = 'Aún no hay una estructura generada.';
@@ -234,11 +235,9 @@ async function handleSendAction(action) {
     ? `${targetFile.name}. ${targetFile.type?.startsWith('audio/') ? 'Resume y analiza su contenido después de transcribirlo.' : 'Explica sus ideas principales y crea material de estudio.'}`
     : getActiveTextTarget();
   if (action === 'ai-summary') {
-    if (targetFile) {
-      aiPrompt.value = targetText;
-    }
+    aiPrompt.value = targetText;
     activateTab('asistente');
-    await requestAiResponse(targetText, 'La operación proviene desde el menú de envío central.', []);
+    await sendAssistantPrompt(targetText);
     return;
   }
 
@@ -521,6 +520,7 @@ async function requestAiResponse(prompt, context = '', attachments = [], onText)
     const response = await fetch(`${API_BASE}/ai/chat`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json', Accept: 'text/event-stream' },
+      signal: AbortSignal.timeout(25_000),
       body: JSON.stringify({ prompt, context, attachments }),
     });
     if (!response.ok) {
@@ -1607,12 +1607,14 @@ const aiFileName = document.getElementById('aiFileName');
 let aiAttachment = null;
 const AI_SUPPORTED_ATTACHMENT_TYPES = new Set([
   'application/pdf', 'image/png', 'image/jpeg', 'image/webp',
+  'application/vnd.openxmlformats-officedocument.wordprocessingml.document',
   'audio/aac', 'audio/flac', 'audio/mp3', 'audio/mp4', 'audio/mpeg',
   'audio/mpga', 'audio/ogg', 'audio/pcm', 'audio/wav', 'audio/webm',
   'audio/x-aac', 'audio/x-wav',
 ]);
 const AI_ATTACHMENT_EXTENSIONS = {
   '.pdf': 'application/pdf',
+  '.docx': 'application/vnd.openxmlformats-officedocument.wordprocessingml.document',
   '.png': 'image/png',
   '.jpg': 'image/jpeg',
   '.jpeg': 'image/jpeg',
@@ -1663,14 +1665,20 @@ aiFileInput.addEventListener('change', async (event) => {
   } else {
     aiFileName.textContent = `${aiAttachment.name}: formato no compatible`;
     aiAttachment = null;
-    setStatus('El asistente admite archivos de texto, PDF, PNG, JPEG, WebP y formatos comunes de audio.');
+    setStatus('El asistente admite archivos de texto, PDF, DOCX, PNG, JPEG, WebP y formatos comunes de audio.');
   }
 });
 
 const aiSendBtn = document.getElementById('aiSendBtn');
-aiSendBtn.addEventListener('click', async () => {
+function clearAiAttachment() {
+  aiAttachment = null;
+  aiFileInput.value = '';
+  aiFileName.textContent = 'Sin archivo adjunto';
+}
+
+async function sendAssistantPrompt(promptOverride = aiPrompt.value.trim()) {
   if (aiSendBtn.disabled) return;
-  let prompt = aiPrompt.value.trim();
+  const prompt = String(promptOverride || '').trim();
   const output = document.getElementById('aiOutput');
   if (!prompt) {
     output.textContent = 'Escribe tu pedido para que el asistente responda.';
@@ -1686,11 +1694,11 @@ aiSendBtn.addEventListener('click', async () => {
       if (!mimeType) throw new Error('El formato del archivo adjunto no es compatible.');
       setAssistantLoading(true, 'Preparando el archivo adjunto...');
       const bytes = new Uint8Array(await aiAttachment.arrayBuffer());
-      let binary = '';
-      for (let offset = 0; offset < bytes.length; offset += 0x8000) {
-        binary += String.fromCharCode(...bytes.subarray(offset, offset + 0x8000));
+      const base64Chunks = [];
+      for (let offset = 0; offset < bytes.length; offset += 0x6000) {
+        base64Chunks.push(btoa(String.fromCharCode(...bytes.subarray(offset, offset + 0x6000))));
       }
-      attachments.push({ mimeType, data: btoa(binary) });
+      attachments.push({ mimeType, data: base64Chunks.join('') });
       attachmentContext = `Analiza el contenido real del archivo adjunto ${aiAttachment.name}.`;
     } else if (aiAttachment) {
       attachmentContext = `Archivo de texto ${aiAttachment.name} incluido en la solicitud.`;
@@ -1709,6 +1717,14 @@ aiSendBtn.addEventListener('click', async () => {
     setStatus(message);
   } finally {
     setAssistantLoading(false);
+  }
+}
+
+aiSendBtn.addEventListener('click', () => sendAssistantPrompt());
+aiPrompt.addEventListener('keydown', (event) => {
+  if (event.key === 'Enter' && !event.shiftKey && !event.isComposing) {
+    event.preventDefault();
+    sendAssistantPrompt();
   }
 });
 
@@ -1743,6 +1759,7 @@ aiSaveBtn.addEventListener('click', async () => {
 const aiDeleteBtn = document.getElementById('aiDeleteBtn');
 aiDeleteBtn.addEventListener('click', () => {
   document.getElementById('aiOutput').textContent = 'El asistente responderá con un resumen, explicación o esquema personalizado para tu contenido.';
+  clearAiAttachment();
   setStatus('Respuesta eliminada.');
 });
 

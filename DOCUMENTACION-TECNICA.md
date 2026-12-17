@@ -25,7 +25,7 @@ Backend:
   - Persistencia local en escritorio/desarrollo
 
 IA:
-  - Google Gemini API (gemini-flash-latest)
+  - Google Gemini API (gemini-2.5-flash), con timeout de 20 segundos
   - Trabajos asíncronos durables para mapas, imágenes y transcripciones
 
 Desktop:
@@ -176,14 +176,14 @@ pilar-estudiante/
 | Variable | Ejemplo | Requerido | Notas |
 |----------|---------|-----------|-------|
 | `GEMINI_API_KEY` | configurada localmente | ✅ Sí | Clave de Google Gemini |
-| `GEMINI_MODEL` | `gemini-flash-latest` | ✅ Sí | Modelo de IA |
-| `GEMINI_TRANSCRIPTION_MODEL` | `gemini-flash-latest` | ✅ Sí | Modelo para audio |
+| `GEMINI_MODEL` | `gemini-2.5-flash` | ✅ Sí | Modelo de IA |
+| `GEMINI_TRANSCRIPTION_MODEL` | `gemini-2.5-flash` | ✅ Sí | Modelo para audio |
 | `NODE_ENV` | `production` | ❌ No | Por defecto: `development` |
 | `PORT` | `3000` | ❌ No | Por defecto: `3000` |
 | `HOST` | `127.0.0.1` | ❌ No | Render: `0.0.0.0` |
-| `PILAR_GEMINI_TIMEOUT_MS` | `600000` | ❌ No | De 1000 a 900000 ms; por defecto 10 minutos |
+| `PILAR_GEMINI_TIMEOUT_MS` | `20000` | ❌ No | De 1000 a 20000 ms; por defecto 20 segundos |
 | `STORAGE_DIR` | `/data/storage` | Render | Raíz persistente para datos, archivos y colas JSON |
-| `PILAR_PERSISTENCE` | `auto` | Opcional | Firebase si hay credenciales; en caso contrario, almacenamiento local |
+| `PILAR_PERSISTENCE` | `auto` | Opcional | Firebase con cuenta de servicio completa; en caso contrario, almacenamiento local |
 | `FIREBASE_PROJECT_ID` | — | Render | ID del proyecto Firebase |
 | `FIREBASE_CLIENT_EMAIL` | — | Render | Cuenta de servicio del backend |
 | `FIREBASE_PRIVATE_KEY` | — | Render | Clave privada de servicio, solo servidor |

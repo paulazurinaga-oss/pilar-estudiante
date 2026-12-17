@@ -23,8 +23,8 @@ const apiConfig = {
   host: process.env.HOST || '127.0.0.1',
   gemini: {
     apiKey: process.env.GEMINI_API_KEY || envValues.GEMINI_API_KEY || '',
-    model: process.env.GEMINI_MODEL || 'gemini-flash-latest',
-    transcriptionModel: process.env.GEMINI_TRANSCRIPTION_MODEL || 'gemini-flash-latest',
+    model: process.env.GEMINI_MODEL || 'gemini-2.5-flash',
+    transcriptionModel: process.env.GEMINI_TRANSCRIPTION_MODEL || 'gemini-2.5-flash',
     imageModel: process.env.GEMINI_IMAGE_MODEL || 'gemini-2.5-flash-image',
   },
   anthropic: {

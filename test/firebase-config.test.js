@@ -16,7 +16,11 @@ test('allows persistent local storage on Render when explicitly selected', () =>
 test('selects Firebase on Render when persistence is unset and service-account credentials exist', () => {
   assert.equal(useFirebasePersistence({
     RENDER_SERVICE_ID: 'test-render-service',
-    FIREBASE_SERVICE_ACCOUNT_JSON: '{"type":"service_account"}',
+    FIREBASE_SERVICE_ACCOUNT_JSON: JSON.stringify({
+      project_id: 'pilar-test-project',
+      client_email: 'firebase-admin@pilar-test-project.iam.gserviceaccount.com',
+      private_key: 'test-private-key',
+    }),
   }), true);
 });
 
@@ -26,28 +30,25 @@ test('selects local persistent storage on Render without Firebase credentials', 
   }), false);
 });
 
-test('fails fast instead of silently falling back when Firebase credentials are missing', () => {
-  const result = spawnSync(process.execPath, ['-e', "require('./server.js')"], {
-    cwd: projectRoot,
-    encoding: 'utf8',
-    env: {
-      ...process.env,
-      NODE_ENV: 'production',
-      HOST: '127.0.0.1',
-      PORT: '0',
-      RENDER_SERVICE_ID: 'test-render-service',
-      PILAR_PERSISTENCE: 'firebase',
-      FIREBASE_PROJECT_ID: '',
-      FIREBASE_CLIENT_EMAIL: '',
-      FIREBASE_PRIVATE_KEY: '',
-      FIREBASE_SERVICE_ACCOUNT_JSON: '',
-      FIREBASE_DATABASE_URL: '',
-      FIREBASE_WEB_API_KEY: '',
-    },
-  });
-  assert.notEqual(result.status, 0);
-  assert.match(result.stderr, /Faltan variables obligatorias de Firebase/);
-  assert.match(result.stderr, /FIREBASE_PROJECT_ID/);
+test('falls back to local storage immediately when Firebase is selected without service-account credentials', () => {
+  assert.equal(useFirebasePersistence({
+    PILAR_PERSISTENCE: 'firebase',
+    FIREBASE_PROJECT_ID: '',
+    FIREBASE_CLIENT_EMAIL: '',
+    FIREBASE_PRIVATE_KEY: '',
+    FIREBASE_SERVICE_ACCOUNT_JSON: '',
+    FIREBASE_DATABASE_URL: '',
+    FIREBASE_WEB_API_KEY: '',
+  }), false);
+});
+
+test('falls back locally when individual Firebase service-account fields are incomplete', () => {
+  assert.equal(useFirebasePersistence({
+    PILAR_PERSISTENCE: 'firebase',
+    FIREBASE_PROJECT_ID: 'pilar-test-project',
+    FIREBASE_CLIENT_EMAIL: '',
+    FIREBASE_PRIVATE_KEY: '',
+  }), false);
 });
 
 test('accepts a Firebase service account JSON environment variable', () => {

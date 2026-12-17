@@ -4,14 +4,14 @@ function hasFirebaseCredentials(environment) {
     environment.FIREBASE_PROJECT_ID,
     environment.FIREBASE_CLIENT_EMAIL,
     environment.FIREBASE_PRIVATE_KEY,
-  ].some((value) => String(value || '').trim());
+  ].every((value) => String(value || '').trim());
   return Boolean(serviceAccountJson || individualCredentials);
 }
 
 function useFirebasePersistence(environment = process.env) {
   const configuredProvider = String(environment.PILAR_PERSISTENCE || '').trim().toLowerCase();
   if (configuredProvider === 'local') return false;
-  if (configuredProvider === 'firebase') return true;
+  if (configuredProvider === 'firebase') return hasFirebaseCredentials(environment);
   if (configuredProvider && configuredProvider !== 'auto') {
     throw new Error('PILAR_PERSISTENCE debe ser local, firebase o auto.');
   }
